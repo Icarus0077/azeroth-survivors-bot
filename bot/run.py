@@ -1,0 +1,183 @@
+"""Play one already selected Azeroth Survivors run in the visible Brave window."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime
+import json
+from pathlib import Path
+import time
+
+import mss
+
+from bot.keyboard import GameKeyboard, VK
+from bot.equipment_flow import equip_after_run
+from bot.minimap import find_cache
+from bot.mouse import click_client
+from bot.movement import Movement
+from bot.terrain import detect_water
+from bot.vision import Vision, canonical_spell, choose_card, choose_treasure
+from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
+                        find_game_window, game_is_foreground, restore_from_assistant_window)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--max-seconds", type=int, default=45 * 60, help="Wall-clock guard for one run")
+    parser.add_argument("--wait-focus", type=int, default=60)
+    parser.add_argument("--artifacts", type=Path, default=Path("artifacts/runs"))
+    args = parser.parse_args()
+    enable_dpi_awareness()
+    hwnd = find_game_window()
+    run_dir = args.artifacts / datetime.now().strftime("%Y%m%d-%H%M%S")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    log_path = run_dir / "events.jsonl"
+
+    def log(kind: str, **fields: object) -> None:
+        record = {"at": datetime.now().isoformat(timespec="seconds"), "kind": kind, **fields}
+        line = json.dumps(record, ensure_ascii=True)
+        with log_path.open("a", encoding="utf-8") as file:
+            file.write(line + "\n")
+        print(line, flush=True)
+
+    vision = Vision()
+    movement = Movement(hwnd)
+    activate_game_window(hwnd)
+    deadline = time.monotonic() + args.wait_focus
+    while not game_is_foreground(hwnd) and time.monotonic() < deadline:
+        if restore_from_assistant_window(hwnd):
+            break
+        time.sleep(0.1)
+    if not game_is_foreground(hwnd):
+        raise SystemExit("Focus the existing Azeroth Survivors Brave window and try again")
+    start = time.monotonic()
+    last_snapshot = start - 60
+    last_state = None
+    level_up_since = 0.0
+    known_spells: set[str] = set()
+    last_health: float | None = None
+    last_game_seconds = 0
+    last_click = 0.0
+    outcome = "timeout"
+    log("start", hwnd=hwnd, directory=str(run_dir.resolve()))
+    try:
+        with mss.MSS() as grabber, GameKeyboard(hwnd) as keyboard:
+            while time.monotonic() - start < args.max_seconds:
+                if keyboard.stop_requested():
+                    outcome = "stopped_f8"
+                    break
+                if not game_is_foreground(hwnd):
+                    keyboard.release_all()
+                    if last_state != "focus_lost":
+                        log("focus_lost")
+                        last_state = "focus_lost"
+                    if restore_from_assistant_window(hwnd):
+                        log("focus_restored")
+                        continue
+                    time.sleep(0.2)
+                    continue
+                try:
+                    image = capture_client(hwnd, grabber)
+                except RuntimeError:
+                    keyboard.release_all()
+                    time.sleep(0.2)
+                    continue
+                observation = vision.observe(image)
+                if observation.health is not None:
+                    last_health = observation.health
+                if observation.timer and len(observation.timer) == 5 and observation.timer[2] == ":":
+                    minute, second = observation.timer.split(":")
+                    if minute.isdigit() and second.isdigit():
+                        last_game_seconds = int(minute) * 60 + int(second)
+                if observation.state == "occluded":
+                    keyboard.release_all()
+                    if last_state != "occluded":
+                        log("occluded")
+                        last_state = "occluded"
+                    restore_from_assistant_window(hwnd, occluded=True)
+                    time.sleep(0.2)
+                    continue
+                now = time.monotonic()
+                if observation.state != last_state:
+                    log("state", state=observation.state, timer=observation.timer, health=observation.health)
+                    image.save(run_dir / f"state-{int(now-start):04d}-{observation.state}.png")
+                    last_state = observation.state
+                    if observation.state in ("level_up", "treasure"):
+                        level_up_since = now
+                if now - last_snapshot >= 30:
+                    image.save(run_dir / f"frame-{int(now-start):04d}.png")
+                    log("frame", elapsed=round(now-start, 1), timer=observation.timer,
+                        health=observation.health, boss_active=observation.boss_active)
+                    last_snapshot = now
+                if observation.state in ("victory", "defeat"):
+                    keyboard.release_all()
+                    outcome = observation.state
+                    break
+                if observation.state in ("menu", "main_menu", "armory"):
+                    keyboard.release_all()
+                    outcome = observation.state
+                    break
+                if observation.state == "pause_menu":
+                    keyboard.release_all()
+                    time.sleep(0.2)
+                    continue
+                if observation.state in ("level_up", "treasure"):
+                    keyboard.release_all()
+                    # Card art and rarity labels animate in after the title.
+                    if not observation.cards or ((len(observation.cards) < 3 or
+                                                  any(card.name == "UNKNOWN" for card in observation.cards))
+                                                 and now - level_up_since < 2.0):
+                        time.sleep(0.25)
+                        continue
+                    if now - last_click > 0.8:
+                        card = (choose_card(observation.cards, last_health, known_spells)
+                                if observation.state == "level_up" else choose_treasure(observation.cards, observation.lines))
+                        log("card", number=card.number, name=card.name, rarity=card.rarity,
+                            screen=observation.state, choices=[c.__dict__ for c in observation.cards])
+                        if click_client(hwnd, round(image.width * card.x), round(image.height * card.y)):
+                            if observation.state == "level_up" and card.name != "UNKNOWN":
+                                known_spells.add(canonical_spell(card.name))
+                            last_click = time.monotonic()
+                    time.sleep(0.25)
+                    continue
+                if observation.state == "ready":
+                    keyboard.tap(VK["W"], 0.3)
+                    time.sleep(0.2)
+                    continue
+                boundary_count = sum("CANNOT LEAVE THE BATTLEFIELD" in line.text.upper() and line.x < 0.25 and line.y > 0.7
+                                     for line in observation.lines)
+                boundary = boundary_count >= 2
+                water = detect_water(image)
+                cache = None if (last_game_seconds >= 13 * 60 or observation.boss_active or
+                                 (observation.health is not None and observation.health < 0.4)) else find_cache(image)
+                movement_result = movement.step(keyboard, boundary, water, cache)
+                if movement_result == "stop":
+                    outcome = "stopped_f8"
+                    break
+                if movement_result == "boundary_recovery":
+                    log("boundary_recovery", timer=observation.timer, health=observation.health)
+                if movement_result == "water_avoidance":
+                    log("water_avoidance", timer=observation.timer, health=observation.health,
+                        left=round(water.left, 2), ahead=round(water.ahead, 2),
+                        right=round(water.right, 2), underfoot=round(water.underfoot, 2))
+                if movement_result == "cache_seek" and cache is not None:
+                    log("cache_seek", key=movement.last_cache_key, distance=round(cache.distance, 1),
+                        forward=round(cache.forward, 1), right=round(cache.right, 1))
+                if movement_result == "cache_stuck" and cache is not None:
+                    log("cache_stuck", distance=round(cache.distance, 1),
+                        forward=round(cache.forward, 1), right=round(cache.right, 1))
+            if outcome in ("victory", "defeat"):
+                try:
+                    equip_after_run(hwnd, grabber, vision, image, observation, log)
+                except Exception as exc:
+                    log("equipment_error", error=repr(exc))
+    except Exception as exc:
+        outcome = "error"
+        log("error", error=repr(exc))
+        raise
+    finally:
+        log("end", outcome=outcome, elapsed=round(time.monotonic()-start, 1))
+
+
+if __name__ == "__main__":
+    main()

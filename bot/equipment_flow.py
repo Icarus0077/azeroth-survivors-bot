@@ -1,0 +1,97 @@
+"""Equip newly collected higher-tier Shaman gear after a completed run."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import time
+
+import mss
+from PIL import Image
+
+from bot.armory import GearCell, choose_upgrades, equipped_names, scan_grid
+from bot.keyboard import GameKeyboard
+from bot.mouse import click_client
+from bot.vision import Observation, Vision
+from bot.window import capture_client, game_is_foreground, restore_from_assistant_window
+
+
+def _read_until(hwnd: int, grabber: mss.MSS, vision: Vision, wanted: str | tuple[str, ...],
+                seconds: float = 15) -> tuple[Image.Image, Observation]:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if GameKeyboard.stop_requested():
+            raise RuntimeError("Stopped with F8 during equipment update")
+        if not game_is_foreground(hwnd):
+            restore_from_assistant_window(hwnd)
+            time.sleep(.2)
+            continue
+        try:
+            image = capture_client(hwnd, grabber)
+        except RuntimeError:
+            time.sleep(.2)
+            continue
+        observation = vision.observe(image)
+        if observation.state == "occluded":
+            restore_from_assistant_window(hwnd, occluded=True)
+        elif observation.state == "pause_menu":
+            _click_label(hwnd, image, observation, "BACK", (.4, .6), (.5, .7))
+        elif observation.state in ((wanted,) if isinstance(wanted, str) else wanted):
+            return image, observation
+        time.sleep(.2)
+    raise TimeoutError(f"Expected {wanted} screen after equipment navigation")
+
+
+def _click_label(hwnd: int, image: Image.Image, observation: Observation, label: str,
+                 x_range: tuple[float, float], y_range: tuple[float, float]) -> bool:
+    matches = [line for line in observation.lines if label in line.text.upper()
+               and x_range[0] < line.x < x_range[1] and y_range[0] < line.y < y_range[1]]
+    if not matches:
+        return False
+    line = max(matches, key=lambda item: item.confidence)
+    return click_client(hwnd, round(image.width * line.x), round(image.height * line.y))
+
+
+def _safe_grid(image: Image.Image, observation: Observation) -> tuple[tuple[GearCell, ...], dict[str, str]]:
+    cells = scan_grid(image)
+    names = equipped_names(observation.lines)
+    if observation.state != "armory" or sum(cell.equipped for cell in cells) != 10 or len(names) < 9:
+        raise RuntimeError("Armory grid or equipped names could not be read reliably")
+    return cells, names
+
+
+def equip_after_run(hwnd: int, grabber: mss.MSS, vision: Vision, end_image: Image.Image,
+                    end_observation: Observation, log: Callable[..., None]) -> None:
+    """Leave the result screen, improve gear, and stop at the main menu."""
+    if end_observation.state not in {"victory", "defeat"}:
+        return
+    end_image, end_observation = _read_until(hwnd, grabber, vision, end_observation.state)
+    if not _click_label(hwnd, end_image, end_observation, "MAIN MENU", (.5, .75), (.85, .98)):
+        raise RuntimeError("Could not find Main Menu on the result screen")
+    image, observation = _read_until(hwnd, grabber, vision, "main_menu")
+    if not _click_label(hwnd, image, observation, "ARMORY", (.3, .6), (.5, .7)):
+        raise RuntimeError("Could not find Armory on the main menu")
+    image, observation = _read_until(hwnd, grabber, vision, ("armory", "armory_character"))
+    if observation.state == "armory_character":
+        if not _click_label(hwnd, image, observation, "COLLECTION", (.42, .55), (.18, .28)):
+            raise RuntimeError("Could not open Armory Collection")
+        image, observation = _read_until(hwnd, grabber, vision, "armory")
+    for _ in range(10):
+        cells, names = _safe_grid(image, observation)
+        upgrades = choose_upgrades(cells, names)
+        if not upgrades:
+            break
+        selected = upgrades[0]
+        current = next((cell for cell in cells if cell.slot == selected.slot and cell.equipped), None)
+        if not click_client(hwnd, selected.x, selected.y, button="right"):
+            raise RuntimeError(f"Could not equip {selected.slot} {selected.rarity}")
+        time.sleep(.25)
+        image, observation = _read_until(hwnd, grabber, vision, "armory", seconds=5)
+        after = scan_grid(image)
+        if not any(cell.slot == selected.slot and cell.rarity == selected.rarity and cell.equipped for cell in after):
+            raise RuntimeError(f"Equipment change did not register: {selected.slot} {selected.rarity}")
+        log("equip", slot=selected.slot, from_rarity=current.rarity if current else None,
+            to_rarity=selected.rarity)
+    if not _click_label(hwnd, image, observation, "DONE", (.9, 1), (.15, .3)):
+        raise RuntimeError("Could not close Armory")
+    _read_until(hwnd, grabber, vision, "main_menu")
+    log("equipment_done")

@@ -1,0 +1,7 @@
+mss==10.2.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+Pillow==13.0.0
+pywin32==312
+rapidocr==3.10.1
+onnxruntime==1.32.0
