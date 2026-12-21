@@ -168,7 +168,8 @@ def main() -> None:
                         forward=round(cache.forward, 1), right=round(cache.right, 1))
             if outcome in ("victory", "defeat"):
                 try:
-                    equip_after_run(hwnd, grabber, vision, image, observation, log)
+                    equip_after_run(hwnd, grabber, vision, image, observation, log,
+                                    stop_requested=keyboard.stop_requested)
                 except Exception as exc:
                     log("equipment_error", error=repr(exc))
     except Exception as exc:

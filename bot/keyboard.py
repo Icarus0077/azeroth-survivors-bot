@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from threading import Event
 import time
 
 import win32api
@@ -67,8 +68,9 @@ def _send_key(vk: int, key_up: bool) -> None:
 
 
 class GameKeyboard:
-    def __init__(self, hwnd: int):
+    def __init__(self, hwnd: int, stop_event: Event | None = None):
         self.hwnd = hwnd
+        self.stop_event = stop_event
         self.held: set[int] = set()
 
     def _has_focus(self) -> bool:
@@ -78,7 +80,7 @@ class GameKeyboard:
         return True
 
     def hold(self, vk: int) -> None:
-        if not self._has_focus():
+        if self.stop_requested() or not self._has_focus():
             return
         if vk not in self.held:
             _send_key(vk, False)
@@ -96,13 +98,17 @@ class GameKeyboard:
     def tap(self, vk: int, seconds: float = 0.06) -> None:
         self.hold(vk)
         try:
-            time.sleep(seconds)
+            deadline = time.monotonic() + seconds
+            while vk in self.held and time.monotonic() < deadline:
+                if self.stop_requested() or not self._has_focus():
+                    break
+                time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
         finally:
             self.release(vk)
 
-    @staticmethod
-    def stop_requested() -> bool:
-        return bool(win32api.GetAsyncKeyState(VK_F8) & 0x8000)
+    def stop_requested(self) -> bool:
+        return bool((self.stop_event is not None and self.stop_event.is_set()) or
+                    (win32api.GetAsyncKeyState(VK_F8) & 0x8000))
 
     def __enter__(self) -> "GameKeyboard":
         return self
