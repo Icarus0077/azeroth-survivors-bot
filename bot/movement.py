@@ -40,6 +40,8 @@ class Movement:
         self.foe_phase = 0
         self.orange_phase: str | None = None
         self.orange_phase_at = float("-inf")
+        self.retreating = False
+        self.retreat_turn_at = float("-inf")
 
     @property
     def orange_escaping(self) -> bool:
@@ -92,7 +94,8 @@ class Movement:
     def step(self, keyboard: GameKeyboard, boundary_message: bool, water: WaterEstimate,
              cache: CacheBearing | None, building: BuildingEstimate = BuildingEstimate(),
              inland: float | None = None, terrain: np.ndarray | None = None,
-             focus_enemy: bool = False, orange: OrangeHazard = OrangeHazard()) -> str:
+             focus_enemy: bool = False, orange: OrangeHazard = OrangeHazard(),
+             health: float | None = None) -> str:
         now = time.monotonic()
         if self.orange_phase is not None and now - self.orange_phase_at > 4:
             self.orange_phase = None
@@ -199,6 +202,22 @@ class Movement:
             self.orange_phase_at = now
             self.walked_forward = True
             return self._pulse(keyboard, "W", .55, "orange_escape")
+        if health is not None and health >= .55:
+            self.retreating = False
+        elif health is not None and health < .35:
+            self.retreating = True
+        if self.retreating:
+            # Keep moving away from a close fight while passive healing has
+            # time to work. Terrain and ground warnings above still take priority.
+            self.foe_active = False
+            self.foe_phase = 0
+            self.cache_best_distance = float("inf")
+            self.roam_phase_since = now
+            if now - self.retreat_turn_at > 5:
+                self.retreat_turn_at = now
+                return self._pulse(keyboard, orange.safer_turn(), .55, "critical_retreat_turn")
+            self.walked_forward = True
+            return self._pulse(keyboard, "W", .55, "critical_retreat_move")
         if focus_enemy:
             # Auto-cast spells favor elites and bosses. Orbit nearby instead
             # of running after loot or walking straight out of spell range.

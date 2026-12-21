@@ -46,6 +46,7 @@ def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
     right = fraction(.60, .80, .42, .68)
     near_right = fraction(.57, .75, .65, .82)
     risk = (underfoot >= .27 or near_left >= .55 or near_right >= .55
+            or (underfoot >= .12 and max(near_left, near_right) >= .26)
             or (left >= .25 and near_left >= .08)
             or (right >= .25 and near_right >= .08))
     return OrangeHazard(risk, left, near_left, underfoot, right, near_right)

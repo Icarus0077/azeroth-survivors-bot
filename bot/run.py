@@ -181,10 +181,12 @@ def main() -> None:
                 cache = None if (building.inside or building.turn_away or water.risk or escaping or inland is not None or
                                  orange.risk or movement.orange_escaping or
                                  last_game_seconds >= 13 * 60 or foe_focus.active or
-                                 (observation.health is not None and observation.health < 0.4)) else find_cache(image)
+                                 movement.retreating or
+                                 (last_health is not None and last_health < 0.4)) else find_cache(image)
                 was_inside = movement.inside
                 movement_result = movement.step(keyboard, boundary, water, cache, building, inland, terrain,
-                                                focus_enemy=foe_focus.active, orange=orange)
+                                                focus_enemy=foe_focus.active, orange=orange,
+                                                health=last_health)
                 if movement_result == "stop":
                     outcome = "stopped_f8"
                     break
@@ -215,6 +217,9 @@ def main() -> None:
                         left=round(orange.left, 2), near_left=round(orange.near_left, 2),
                         underfoot=round(orange.underfoot, 2), right=round(orange.right, 2),
                         near_right=round(orange.near_right, 2))
+                if movement_result.startswith("critical_retreat"):
+                    log("critical_retreat", action=movement_result, timer=observation.timer,
+                        health=last_health)
                 if movement_result == "shore_escape":
                     log("shore_escape", timer=observation.timer, ahead=round(water.ahead, 2),
                         underfoot=round(water.underfoot, 2))

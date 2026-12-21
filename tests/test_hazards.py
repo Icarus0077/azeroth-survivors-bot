@@ -44,6 +44,11 @@ class OrangeVisionTests(unittest.TestCase):
         ImageDraw.Draw(self.image).line((580, 280, 720, 550), fill=self.orange, width=3)
         self.assertFalse(detect_orange_hazard(self.image).risk)
 
+    def test_partial_warning_circle_near_feet_is_detected(self):
+        self.rectangle((.47, .55, .70, .80))
+        self.rectangle((.60, .70, .69, .81))
+        self.assertTrue(detect_orange_hazard(self.image).risk)
+
 
 class OrangeMovementTests(unittest.TestCase):
     def setUp(self):
@@ -91,3 +96,14 @@ class OrangeMovementTests(unittest.TestCase):
         with patch.object(movement, "_wait", return_value=None):
             self.assertEqual(movement.step(self.keyboard, False, water, None,
                                            orange=self.right_hazard), "water_avoidance")
+
+    def test_critical_health_retreats_before_focusing_foe_or_cache(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
+                                                focus_enemy=True, health=.02), "critical_retreat_turn")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
+                                                focus_enemy=True, health=.02), "critical_retreat_move")
+            self.assertTrue(self.movement.retreating)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
+                                                focus_enemy=True, health=.7), "foe_orbit")
+            self.assertFalse(self.movement.retreating)

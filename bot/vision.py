@@ -54,17 +54,19 @@ def canonical_spell(name: str) -> str:
     return matches[0] if matches else name.lower().strip()
 
 
-def health_fraction(image: Image.Image) -> float | None:
-    """Measure the green upper-left HP fill, relative to the original HUD size."""
-    rgb = np.asarray(image)
-    h, w = rgb.shape[:2]
-    y = round(h * 175 / 1371)
-    x1, x2 = round(w * 136 / 1727), round(w * 306 / 1727)
-    row = rgb[y, x1:x2]
-    green = (row[:, 1] > 45) & (row[:, 1] > row[:, 0] * 1.45) & (row[:, 1] > row[:, 2] * 1.35)
-    if not green.any():
-        return None
-    return float(green.sum() / len(green))
+def hud_health_fraction(lines: tuple[TextLine, ...]) -> float | None:
+    """Use the current/max HP printed above the action bar when it is legible."""
+    candidates = sorted(
+        (line for line in lines if .43 < line.x < .57 and .925 < line.y < .97),
+        key=lambda line: (abs(line.x - .5) + abs(line.y - .947), -line.confidence),
+    )
+    for line in candidates:
+        match = re.search(r"(?<!\d)(\d{1,5})\s*[.,:]?\s*/\s*(\d{1,5})(?!\d)", line.text)
+        if match:
+            current, maximum = map(int, match.groups())
+            if maximum > 0 and 0 <= current <= maximum:
+                return current / maximum
+    return None
 
 
 def boss_bar_visible(image: Image.Image) -> bool:
@@ -140,7 +142,9 @@ class Vision:
         timer = next((line.text for line in lines if re.fullmatch(r"\d\d:\d\d", line.text.strip()) and line.y < 0.17), None)
         cards = self._cards(lines) if state in ("level_up", "treasure") else ()
         active = boss_bar_visible(image) if state == "playing" else False
-        return Observation(state, tuple(lines), cards, health_fraction(image) if state == "playing" else None,
+        lines_tuple = tuple(lines)
+        health = hud_health_fraction(lines_tuple) if state == "playing" else None
+        return Observation(state, lines_tuple, cards, health,
                            timer, active, priority_foe_name(tuple(lines)) if active else None)
 
     @staticmethod
@@ -243,8 +247,13 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         points += _level_up_stat_score(changes)
         if name == "healing wave" and known_spells is not None and name not in known_spells:
             points += 8
-        if name == "healing wave" and health is not None and health < 0.7:
-            points += 10
+        if name == "healing wave" and health is not None:
+            if health < .25:
+                points += 55
+            elif health < .5:
+                points += 25
+            elif health < .7:
+                points += 10
         if card.is_new:
             points -= 3
         if name == "unknown":

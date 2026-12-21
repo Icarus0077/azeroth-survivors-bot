@@ -2,7 +2,7 @@
 
 import unittest
 
-from bot.vision import Card, TextLine, choose_card, choose_treasure
+from bot.vision import Card, TextLine, choose_card, choose_treasure, hud_health_fraction
 
 
 class TreasureTests(unittest.TestCase):
@@ -125,3 +125,25 @@ class LevelUpTests(unittest.TestCase):
         lines = (TextLine("+2 targets", .28, .61, 1),
                  TextLine("+5% damage", .72, .61, 1))
         self.assertEqual(choose_card((targets, legendary), .9, set(), lines), legendary)
+
+    def test_critical_health_prioritizes_healing_wave_over_more_area(self):
+        heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
+        magma = Card(2, "Magma Totem", "RARE", False, .72, .54)
+        lines = (TextLine("-6% cooldown", .28, .61, 1),
+                 TextLine("+24% area", .72, .61, 1))
+        self.assertEqual(choose_card((heal, magma), 3 / 324, {"healing wave"}, lines), heal)
+        self.assertEqual(choose_card((heal, magma), .9, {"healing wave"}, lines), magma)
+
+
+class HealthReadingTests(unittest.TestCase):
+    def test_reads_bottom_hud_current_over_max_health(self):
+        lines = (TextLine("1284", .94, .96, 1),
+                 TextLine("4/303", .5, .947, .98),
+                 TextLine("+16", .07, .13, 1))
+        self.assertAlmostEqual(hud_health_fraction(lines), 4 / 303)
+        self.assertEqual(hud_health_fraction((TextLine("0 / 303", .5, .947, 1),)), 0)
+        self.assertAlmostEqual(hud_health_fraction((TextLine("48./50", .5, .947, 1),)), 48 / 50)
+
+    def test_rejects_unrelated_or_impossible_counts(self):
+        self.assertIsNone(hud_health_fraction((TextLine("4/303", .2, .5, 1),)))
+        self.assertIsNone(hud_health_fraction((TextLine("400/303", .5, .947, 1),)))
