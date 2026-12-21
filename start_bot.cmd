@@ -5,9 +5,9 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-echo Start de gekozen zone in Brave en zet het spelvenster binnen 60 seconden vooraan.
-echo Druk F8 om de bot te stoppen.
-".venv\Scripts\python.exe" -m bot.run
+echo Kies Shaman, Normal en de zone in Brave. Klik daarna op Enter.
+echo De bot start zodra Move to Begin verschijnt. Houd F8 ingedrukt om te stoppen.
+".venv\Scripts\python.exe" -m bot.watch
 echo.
-echo De run is gestopt. Bekijk de gebeurtenissen in artifacts\runs.
+echo De bewaker is gestopt. Bekijk de gebeurtenissen in artifacts\runs.
 pause

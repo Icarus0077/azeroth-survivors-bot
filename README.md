@@ -1,16 +1,15 @@
 # Azeroth Survivors bot
 
-Lokale bot voor [Azeroth Survivors](https://wow.aethus.pl/) in Brave op Windows. Je kiest Shaman, Normal en de zone en opent de run. De bot probeert daarna **één run** in het zichtbare spelvenster. Hij start geen volgende zone of retry.
+Lokale bot voor [Azeroth Survivors](https://wow.aethus.pl/) in Brave op Windows. Je kiest Shaman, Normal en de zone. Zodra jij op **Enter** klikt, speelt de bot die run in het zichtbare spelvenster. Na het resultaat wacht hij op de volgende zone die jij kiest.
 
 ## Starten
 
-1. Open de gewenste zone in Brave. Het scherm mag al `Move to Begin` tonen.
-2. Dubbelklik op `start_bot.cmd` in deze map.
-3. De bot brengt Brave naar voren. Als Windows dat niet toestaat, zet het spelvenster binnen 60 seconden zelf vooraan. Laat het venster zichtbaar tijdens de run.
-4. Druk **Esc** om het spel te pauzeren. Zodra de bot het pauzescherm herkent, wacht hij tot je in het speltabblad op **Resume** klikt of opnieuw op **Esc** drukt. De tijdslimiet van 45 minuten loopt tijdens een pauze door.
-5. Houd **F8** ingedrukt tot de bot stopt. Hij laat dan de ingedrukte toetsen los.
+1. Open [Azeroth Survivors](https://wow.aethus.pl/) in Brave en dubbelklik één keer op [start_bot.cmd](start_bot.cmd). De bewaker blijft wachten en bedient het menu niet.
+2. Kies Shaman, Normal en een zone. Klik in Brave op **Enter**. Zodra `Move to Begin` verschijnt, start de bot de run. Je hoeft de bot voor de volgende zone niet opnieuw te starten.
+3. Laat het Brave-venster zichtbaar tijdens de run. Druk **Esc** om het spel te pauzeren. Zodra de bot het pauzescherm herkent, wacht hij tot je op **Resume** klikt of opnieuw op **Esc** drukt. De tijdslimiet van 45 minuten loopt tijdens een pauze door.
+4. Houd **F8** ingedrukt om de bot en de bewaker te stoppen. De bot laat dan de ingedrukte toetsen los.
 
-Na een herkende overwinning of nederlaag gaat de bot naar de Armory, trekt nieuw gevonden uitrusting van een hogere tier aan en keert terug naar het hoofdmenu. Legendary krijgt voorrang. De bot beschermt de bestaande vierdelige Earthfury-bonus bij gewone upgrades. Daarna stopt hij, zodat jij de volgende zone kunt starten.
+Na een herkende overwinning of nederlaag gaat de bot naar de Armory, trekt nieuw gevonden uitrusting van een hogere tier aan en keert terug naar het hoofdmenu. Legendary krijgt voorrang. De bot beschermt de bestaande vierdelige Earthfury-bonus bij gewone upgrades. De besturing stopt na die run en de bewaker wacht op jouw volgende klik op **Enter**. Hij klikt zelf niet op **Again** of **Enter**.
 
 Bij focusverlies of het wisselen van tabblad laat de bot toetsen los. Als Codex het spel tijdens het spelen bedekt, probeert de bot Brave terug te brengen. Bij een ander venster of een herkende pauze wacht hij tot je het spel weer vooraan zet. Elke run schrijft screenshots en `events.jsonl` naar een eigen map onder `artifacts/runs/`.
 
@@ -25,11 +24,13 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Handmatig starten met een andere tijdslimiet:
+De automatische bewaker starten met een andere tijdslimiet per run:
 
 ```powershell
-.venv\Scripts\python.exe -m bot.run --max-seconds 2700
+.venv\Scripts\python.exe -m bot.watch --max-seconds 2700
 ```
+
+Een al geopende run direct starten kan nog met `.venv\Scripts\python.exe -m bot.run`. Start de bewaker niet twee keer. Een tweede exemplaar meldt dat de bot al wacht of speelt.
 
 Als de bot na een resultaat de Armory niet kon bijwerken, kun je de uitrustingsstap opnieuw uitvoeren vanaf het resultaat, het hoofdmenu of de Armory met `.venv\Scripts\python.exe -m bot.equipment_flow`.
 
