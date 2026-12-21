@@ -36,6 +36,17 @@ class EntryGateTests(unittest.TestCase):
         self.assertFalse(gate.observe("ready"))
         self.assertTrue(gate.observe("ready"))
 
+    def test_existing_run_requires_two_confirmed_frames(self):
+        gate = EntryGate()
+        self.assertFalse(gate.observe("playing"))
+        self.assertFalse(gate.observe("playing", active_run=True))
+        self.assertTrue(gate.observe("playing", active_run=True))
+        blocked = EntryGate(require_idle_screen=True)
+        self.assertFalse(blocked.observe("level_up", active_run=True))
+        self.assertFalse(blocked.observe("main_menu"))
+        self.assertFalse(blocked.observe("level_up", active_run=True))
+        self.assertTrue(blocked.observe("level_up", active_run=True))
+
 
 class WatcherTests(unittest.TestCase):
     def test_waits_for_foreground_and_enter_without_sending_input(self):
@@ -57,6 +68,31 @@ class WatcherTests(unittest.TestCase):
                 patch("bot.watch.find_game_window", side_effect=RuntimeError("No game")), \
                 patch("bot.watch.time.sleep"):
             self.assertIsNone(wait_for_entry(Mock()))
+
+    def test_attaches_after_enter_was_missed(self):
+        vision = Mock()
+        vision.observe.side_effect = [SimpleNamespace(state="level_up", cards=(1, 2, 3)),
+                                      SimpleNamespace(state="level_up", cards=(1, 2, 3))]
+        with patch("bot.watch.mss.MSS"), patch("bot.watch.find_game_window", return_value=42), \
+                patch("bot.watch.game_is_foreground", return_value=True), \
+                patch("bot.watch.capture_client", return_value=object()), \
+                patch("bot.watch._stop_requested", return_value=False), \
+                patch("bot.watch.time.sleep"):
+            self.assertEqual(wait_for_entry(vision), 42)
+        self.assertEqual(vision.observe.call_count, 2)
+
+    def test_playing_requires_visible_timer_and_health(self):
+        vision = Mock()
+        vision.observe.side_effect = [SimpleNamespace(state="playing", timer="00:10", health=None),
+                                      SimpleNamespace(state="playing", timer="00:11", health=.8),
+                                      SimpleNamespace(state="playing", timer="00:12", health=.8)]
+        with patch("bot.watch.mss.MSS"), patch("bot.watch.find_game_window", return_value=42), \
+                patch("bot.watch.game_is_foreground", return_value=True), \
+                patch("bot.watch.capture_client", return_value=object()), \
+                patch("bot.watch._stop_requested", return_value=False), \
+                patch("bot.watch.time.sleep"):
+            self.assertEqual(wait_for_entry(vision), 42)
+        self.assertEqual(vision.observe.call_count, 3)
 
     def test_starts_each_user_enter_and_stops_on_f8(self):
         with patch("bot.watch.enable_dpi_awareness"), patch("bot.watch.Vision"), \

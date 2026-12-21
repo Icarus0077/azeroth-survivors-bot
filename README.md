@@ -5,7 +5,7 @@ Lokale bot voor [Azeroth Survivors](https://wow.aethus.pl/) in Brave op Windows.
 ## Starten
 
 1. Open [Azeroth Survivors](https://wow.aethus.pl/) in Brave en dubbelklik één keer op [start_bot.cmd](start_bot.cmd). De bewaker blijft wachten en bedient het menu niet.
-2. Kies Shaman, Normal en een zone. Klik in Brave op **Enter**. Zodra `Move to Begin` verschijnt, start de bot de run. Je hoeft de bot voor de volgende zone niet opnieuw te starten.
+2. Kies Shaman, Normal en een zone. Klik in Brave op **Enter**. Zodra `Move to Begin` verschijnt, start de bot de run. Als je de bewaker pas na Enter start, sluit hij ook aan op een zichtbare, lopende run zodra hij het spel of een level-up herkent. Je hoeft de bot voor de volgende zone niet opnieuw te starten.
 3. Laat het Brave-venster zichtbaar tijdens de run. Druk **Esc** om het spel te pauzeren. Zodra de bot het pauzescherm herkent, wacht hij tot je op **Resume** klikt of opnieuw op **Esc** drukt. De tijdslimiet van 45 minuten loopt tijdens een pauze door.
 4. Houd **F8** ingedrukt om de bot en de bewaker te stoppen. De bot laat dan de ingedrukte toetsen los.
 

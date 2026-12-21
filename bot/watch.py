@@ -23,25 +23,32 @@ def _stop_requested() -> bool:
 
 
 class EntryGate:
-    """Require two ready frames and an idle screen after each run."""
+    """Confirm a ready screen or an already active run on two frames."""
 
     def __init__(self, *, require_idle_screen: bool = False) -> None:
         self.armed = not require_idle_screen
         self.ready_frames = 0
+        self.active_frames = 0
 
-    def observe(self, state: str) -> bool:
-        if state != "ready":
-            if state in {"main_menu", "armory", "armory_character", "victory", "defeat", "left_run"}:
-                self.armed = True
-            self.ready_frames = 0
+    def observe(self, state: str, *, active_run: bool = False) -> bool:
+        if state == "ready":
+            self.active_frames = 0
+            if not self.armed:
+                return False
+            self.ready_frames += 1
+            return self.ready_frames >= 2
+        if state in {"main_menu", "armory", "armory_character", "victory", "defeat", "left_run"}:
+            self.armed = True
+        self.ready_frames = 0
+        if not self.armed or not active_run:
+            self.active_frames = 0
             return False
-        if not self.armed:
-            return False
-        self.ready_frames += 1
-        return self.ready_frames >= 2
+        self.active_frames += 1
+        return self.active_frames >= 2
 
     def reset(self) -> None:
         self.ready_frames = 0
+        self.active_frames = 0
 
 
 def wait_for_entry(vision: Vision, *, require_idle_screen: bool = False) -> int | None:
@@ -56,8 +63,12 @@ def wait_for_entry(vision: Vision, *, require_idle_screen: bool = False) -> int 
                     time.sleep(.35)
                     continue
                 image = capture_client(hwnd, grabber)
-                state = vision.observe(image).state
-                if gate.observe(state):
+                observation = vision.observe(image)
+                active_run = ((observation.state == "playing" and observation.timer is not None
+                               and observation.health is not None)
+                              or (observation.state in {"level_up", "treasure"}
+                                  and len(observation.cards) >= 3))
+                if gate.observe(observation.state, active_run=active_run):
                     # The child checks focus again before sending input.
                     return hwnd
             except RuntimeError:
@@ -94,7 +105,7 @@ def _run_watcher(max_seconds: int) -> None:
         if hwnd is None:
             print("Bewaker gestopt met F8.", flush=True)
             return
-        print(f"Zone geopend in Brave ({hwnd}). Bot start.", flush=True)
+        print(f"Spelrun herkend in Brave ({hwnd}). Bot start.", flush=True)
         code, outcome = play_one_run(max_seconds)
         if outcome == "stopped_f8" or _stop_requested():
             print("Bot en bewaker gestopt met F8.", flush=True)
