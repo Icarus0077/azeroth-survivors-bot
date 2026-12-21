@@ -50,6 +50,10 @@ Voor de rivier kijkt de bot naar de kleur van het water voor de speler en rond d
 
 Staat de Shaman al in het water, dan onderbreekt de bot het zoeken naar kisten. Hij richt zich op de oever en loopt in korte stappen naar het land. Na iedere stap vergelijkt hij het terrein op de minimap. Als het terrein twee stappen lang niet verschuift, probeert hij schuin langs de rotsen uit het water te komen. De bot zoekt pas weer kisten na meerdere droge beelden en een wachttijd van twintig seconden. Bij een onleesbare minimap gebruikt hij de zichtbare omgeving. In `events.jsonl` staan de pogingen onder `river_escape` en een herkende terugkeer op het droge onder `river_exit`.
 
+### Oranje gevaren
+
+De bot herkent grotere oranje of rode cirkels en vuurplekken op de grond vlak bij zijn looproute. Hij onderbreekt kistzoeken en het omcirkelen van elites, draait naar de kant met minder oranje en loopt daarheen. Als hij net een oranje plek inliep, zet hij eerst een korte stap terug. Kleine vonken, dunne totemstralen en het oranje op zijn eigen uitrusting tellen niet mee. Water en gebouwen blijven voorgaan. De herkenning is op opgeslagen beelden uit Arathi Basin gecontroleerd en moet tijdens een nieuwe run nog worden bevestigd.
+
 De herkenning is afgestemd op het zichtbare spelvenster in Arathi Basin. Een andere schermindeling, gevechtseffecten, andere gevels of een uitgang zonder zichtbaar gras kunnen de herkenning verstoren. Met `.venv\Scripts\python.exe -m unittest discover -s tests` kun je de tests uitvoeren zonder het spel te bedienen.
 
 ### Teststatus

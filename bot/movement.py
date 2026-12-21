@@ -8,6 +8,7 @@ import time
 import numpy as np
 
 from bot.buildings import BuildingEstimate
+from bot.hazards import OrangeHazard
 from bot.keyboard import GameKeyboard, VK
 from bot.minimap import CacheBearing
 from bot.river import RiverEscape
@@ -37,6 +38,12 @@ class Movement:
         self.river = RiverEscape()
         self.foe_active = False
         self.foe_phase = 0
+        self.orange_phase: str | None = None
+        self.orange_phase_at = float("-inf")
+
+    @property
+    def orange_escaping(self) -> bool:
+        return self.orange_phase is not None
 
     def _wait(self, keyboard: GameKeyboard, seconds: float) -> str | None:
         deadline = time.monotonic() + seconds
@@ -85,8 +92,12 @@ class Movement:
     def step(self, keyboard: GameKeyboard, boundary_message: bool, water: WaterEstimate,
              cache: CacheBearing | None, building: BuildingEstimate = BuildingEstimate(),
              inland: float | None = None, terrain: np.ndarray | None = None,
-             focus_enemy: bool = False) -> str:
+             focus_enemy: bool = False, orange: OrangeHazard = OrangeHazard()) -> str:
+        now = time.monotonic()
+        if self.orange_phase is not None and now - self.orange_phase_at > 4:
+            self.orange_phase = None
         if building.inside:
+            self.orange_phase = None
             if self.river.active:
                 self.river = RiverEscape()
             return self._leave_building(keyboard, building)
@@ -101,6 +112,7 @@ class Movement:
             self.avoid_cache_until = max(self.avoid_cache_until, self.roam_phase_since + 12)
             self.roam_phase = 0
         if water.surrounded or self.river.active:
+            self.orange_phase = None
             self.shore_direction = None
             self.shore_turn_needed = False
             self.cache_best_distance = float("inf")
@@ -112,6 +124,7 @@ class Movement:
                 return self._pulse(keyboard, *action)
             self.river = RiverEscape()
         if turn_away and not water.risk:
+            self.orange_phase = None
             self.shore_direction = None
             self.shore_turn_needed = False
             return self._pulse(keyboard, turn_away, .68, "building_avoidance")
@@ -120,6 +133,7 @@ class Movement:
             self.shore_turn_needed = False
             return self._pulse(keyboard, self.shore_direction, .9, "water_avoidance")
         if water.risk:
+            self.orange_phase = None
             now = time.monotonic()
             self.cache_best_distance = float("inf")
             self.avoid_cache_until = now + 20
@@ -143,6 +157,7 @@ class Movement:
         # A tree or a spell can hide the water from the camera. Steer away
         # from a nearby river before considering a cache or the roam timer.
         if inland is not None and not boundary_message:
+            self.orange_phase = None
             self.roam_phase_since = time.monotonic()
             self.cache_best_distance = float("inf")
             self.avoid_cache_until = max(self.avoid_cache_until, self.roam_phase_since + 8)
@@ -160,12 +175,30 @@ class Movement:
             return self._pulse(keyboard, "W", .45, "shore_escape")
         self.shore_direction = None
         if boundary_message and time.monotonic() - self.last_recovery > 12:
+            self.orange_phase = None
             self.last_recovery = time.monotonic()
             self.avoid_cache_until = max(self.avoid_cache_until, self.last_recovery + 7)
             self.cache_best_distance = float("inf")
             self.roam_phase = 1
             self.roam_phase_since = self.last_recovery
             return self._pulse(keyboard, "D", 1.05, "boundary_recovery")
+        if orange.risk and self.orange_phase is None:
+            self.orange_phase = "turn"
+            self.orange_phase_at = now
+            self.cache_best_distance = float("inf")
+            if walked_forward and orange.underfoot >= .27:
+                return self._pulse(keyboard, "S", .4, "orange_retrace")
+        if self.orange_phase == "check" and not orange.risk:
+            self.orange_phase = None
+        if self.orange_phase in {"turn", "check"}:
+            self.orange_phase = "advance"
+            self.orange_phase_at = now
+            return self._pulse(keyboard, orange.safer_turn(), .48, "orange_turn")
+        if self.orange_phase == "advance":
+            self.orange_phase = "check"
+            self.orange_phase_at = now
+            self.walked_forward = True
+            return self._pulse(keyboard, "W", .55, "orange_escape")
         if focus_enemy:
             # Auto-cast spells favor elites and bosses. Orbit nearby instead
             # of running after loot or walking straight out of spell range.

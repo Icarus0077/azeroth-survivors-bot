@@ -14,6 +14,7 @@ from bot.buildings import detect_building
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
+from bot.hazards import detect_orange_hazard
 from bot.minimap import bank_turn, find_cache, map_texture
 from bot.mouse import click_client
 from bot.movement import Movement
@@ -172,16 +173,18 @@ def main() -> None:
                                      for line in observation.lines)
                 boundary = boundary_count >= 2
                 water = detect_water(image)
+                orange = detect_orange_hazard(image)
                 escaping = movement.river.active
                 building = detect_building(image, in_river=water.surrounded or escaping)
                 inland = None if building.inside else bank_turn(image)
                 terrain = map_texture(image) if water.surrounded or escaping else None
                 cache = None if (building.inside or building.turn_away or water.risk or escaping or inland is not None or
+                                 orange.risk or movement.orange_escaping or
                                  last_game_seconds >= 13 * 60 or foe_focus.active or
                                  (observation.health is not None and observation.health < 0.4)) else find_cache(image)
                 was_inside = movement.inside
                 movement_result = movement.step(keyboard, boundary, water, cache, building, inland, terrain,
-                                                focus_enemy=foe_focus.active)
+                                                focus_enemy=foe_focus.active, orange=orange)
                 if movement_result == "stop":
                     outcome = "stopped_f8"
                     break
@@ -207,6 +210,11 @@ def main() -> None:
                         surrounded=water.surrounded,
                         left=round(water.left, 2), ahead=round(water.ahead, 2),
                         right=round(water.right, 2), underfoot=round(water.underfoot, 2))
+                if movement_result.startswith("orange_"):
+                    log("orange_avoidance", action=movement_result, timer=observation.timer,
+                        left=round(orange.left, 2), near_left=round(orange.near_left, 2),
+                        underfoot=round(orange.underfoot, 2), right=round(orange.right, 2),
+                        near_right=round(orange.near_right, 2))
                 if movement_result == "shore_escape":
                     log("shore_escape", timer=observation.timer, ahead=round(water.ahead, 2),
                         underfoot=round(water.underfoot, 2))
