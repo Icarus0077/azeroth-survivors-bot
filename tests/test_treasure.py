@@ -76,3 +76,13 @@ class LevelUpTests(unittest.TestCase):
 
     def test_duration_and_cooldown_stack_on_one_card(self):
         self.assertEqual(self.pick("+15% duration -7% cooldown", "-10% cooldown"), "Magma Totem")
+
+    def test_learn_healing_wave_in_final_slot_before_ordinary_upgrades(self):
+        heal = Card(1, "Healing Wave", "UNCOMMON", True, .28, .54)
+        spell = Card(2, "Searing Totem", "EPIC", False, .72, .54)
+        lines = (TextLine("Takes a spell slot · 6/6", .28, .67, 1),
+                 TextLine("+30% duration", .72, .61, 1))
+        self.assertEqual(choose_card((heal, spell), .75, set(), lines), heal)
+        self.assertEqual(choose_card((heal, spell), .75, set(), lines[1:]), spell)
+        legendary = Card(2, "Searing Totem", "LEGENDARY", False, .72, .54)
+        self.assertEqual(choose_card((heal, legendary), .75, set(), lines), legendary)

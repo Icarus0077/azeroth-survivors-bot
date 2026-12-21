@@ -19,11 +19,16 @@ class WaterEstimate:
     surrounded: bool = False
 
 
-def _gray_water_fraction(rgb: np.ndarray, x1: float, x2: float, y1: float, y2: float) -> float:
+def _gray_water_fraction(rgb: np.ndarray, x1: float, x2: float, y1: float, y2: float,
+                         *, horizon: bool = True) -> float:
     height, width = rgb.shape[:2]
     patch = rgb[int(height * y1):int(height * y2), int(width * x1):int(width * x2)]
-    saturation = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)[:, :, 1]
-    return float(np.mean(saturation < 35))
+    hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
+    gray = hsv[:, :, 1] < 35
+    if horizon:
+        # A brightly lit enemy can fill the middle of the screen in combat.
+        gray &= hsv[:, :, 2] < 180
+    return float(np.mean(gray))
 
 
 def _river_tint_fraction(rgb: np.ndarray, x1: float, x2: float, y1: float, y2: float) -> float:
@@ -65,7 +70,7 @@ def detect_water(image: Image.Image) -> WaterEstimate:
     left = _gray_water_fraction(rgb, .20, .38, .29, .43)
     ahead = _gray_water_fraction(rgb, .40, .60, .29, .43)
     right = _gray_water_fraction(rgb, .62, .80, .29, .43)
-    underfoot = _gray_water_fraction(rgb, .44, .56, .40, .55)
+    underfoot = _gray_water_fraction(rgb, .44, .56, .40, .55, horizon=False)
     # Warn while there is still dry ground under the character. Enemies and
     # effects can hide the centre of the river, so also inspect both sides.
     gray_risk = ((ahead > .65 and underfoot > .20)

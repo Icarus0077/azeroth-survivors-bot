@@ -214,7 +214,15 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         return points
 
     legendary = [card for card in cards if card.rarity == "LEGENDARY" and card.name != "UNKNOWN"]
-    return max(legendary or cards, key=score)
+    if legendary:
+        return max(legendary, key=score)
+    # Do not keep upgrading attacks while leaving the last spell slot empty
+    # if the game explicitly offers a first Healing Wave for that slot.
+    for card in cards:
+        if (card.is_new and canonical_spell(card.name) == "healing wave"
+                and re.search(r"\b6\s*/\s*6\b", _card_text(card, lines))):
+            return card
+    return max(cards, key=score)
 
 
 def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...]) -> Card:

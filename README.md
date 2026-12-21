@@ -37,7 +37,7 @@ Als de bot na een resultaat de Armory niet kon bijwerken, kun je de uitrustingss
 
 De bot leest screenshots van het Brave-venster met OCR op 75% van de schermgrootte. Alle toets- en muisinvoer is aan vensterfocus gebonden. De bot zoekt een bestaand venster met `Azeroth Survivors` en `Brave` in de titel.
 
-Bij level-ups en schatten krijgen herkende Legendary-kaarten voorrang. De bot geeft extra gewicht aan kortere cooldowns, een groter aanvalsgebied en een langere duur van spreuken en totems. Hij herkent bijvoorbeeld `+30% duration` op Searing Totem. Hij weegt ook de Shaman-spreuk, gezondheid, schade en critical strike mee. Bij upgrades telt het verschil tussen de oude en de nieuwe waarde. Zo levert een verandering van −15% naar −24% cooldowns 9 procentpunten winst op. De bot volgt rode kistmarkeringen op de minimap tot 13:00 speeltijd en schakelt daarna over op rondlopen om de laatste bazen te overleven.
+Bij level-ups en schatten krijgen herkende Legendary-kaarten voorrang. Als de bot Healing Wave voor de laatste vrije spreukplek kan leren, kiest hij die boven gewone upgrades. Hij geeft extra gewicht aan kortere cooldowns, een groter aanvalsgebied en een langere duur van spreuken en totems. Hij herkent bijvoorbeeld `+30% duration` op Searing Totem. Hij weegt ook de Shaman-spreuk, gezondheid, schade en critical strike mee. Bij upgrades telt het verschil tussen de oude en de nieuwe waarde. Zo levert een verandering van −15% naar −24% cooldowns 9 procentpunten winst op. De bot volgt rode kistmarkeringen op de minimap tot 13:00 speeltijd en schakelt daarna over op rondlopen om de laatste bazen te overleven.
 
 ### Gebouwen en water
 
@@ -52,5 +52,7 @@ De herkenning is afgestemd op het zichtbare spelvenster in Arathi Basin. Een and
 ### Teststatus
 
 Arathi Basin is de eerste proefzone. Een eerdere run bereikte 16:06 en versloeg vier bazen. De proef met gebouwherkenning op 21 december 2026 eindigde na 10:05 met acht geopende kisten, vijf guardians en twee verslagen bazen. De bot meldde geen binnenruimte, maar kwam in de rivier tussen de rotsen vast te zitten. Na een pauze op 09:29 is de bot bijgewerkt en hervat. De extra waarschuwing via de minimap is pas na afloop toegevoegd. Op het opgeslagen beeld van 07:18 kiest hij nu een bocht weg van de rivier. Dit moet nog in een nieuwe run worden bevestigd.
+
+De volgende poging eindigde na 04:02 door War Stomp. De bot koos tijdens die run onder meer +18% area voor Magma Totem en +15% duration voor Searing Totem. De Armory-controle vond geen upgrades. Er was geen bevestigde waterinloop in die poging, dus het zelfstandig verlaten van de rivier is alleen met opgeslagen beelden en tests gecontroleerd. De voorrang voor Healing Wave op de laatste vrije plek en het filter voor felle gevechtseffecten zijn na afloop toegevoegd.
 
 Een overwinning is nog niet aangetoond. De andere zones vragen afzonderlijke praktijktests. Heroic, de Windows-app en de achtergrondmodus zijn voor later.

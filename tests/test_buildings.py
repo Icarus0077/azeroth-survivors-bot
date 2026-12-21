@@ -49,6 +49,14 @@ class RiverVisionTests(unittest.TestCase):
         draw.rectangle((215, 410, 340, 550), fill=(86, 87, 88))
         self.assertTrue(detect_water(image).surrounded)
 
+    def test_bright_combat_effect_in_front_is_not_water(self):
+        image = Image.new("RGB", (864, 686), (80, 95, 35))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((345, 190, 520, 378), fill=(222, 230, 235))
+        self.assertFalse(detect_water(image).risk)
+        draw.rectangle((345, 190, 520, 378), fill=(86, 87, 88))
+        self.assertTrue(detect_water(image).risk)
+
 
 class BuildingMovementTests(unittest.TestCase):
     def setUp(self):
