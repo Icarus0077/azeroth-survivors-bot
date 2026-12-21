@@ -186,9 +186,34 @@ def _spell_bonus_score(changes: list[tuple[float, str]]) -> float:
     return points
 
 
+def _extra_target_score(column: str) -> float:
+    """Count explicit extra targets, never targets in a spell's base description."""
+    extra = sum(int(amount) for amount in re.findall(
+        r"(?<!\w)\+\s*(\d+)\s*(?:additional\s+)?targets?\b", column))
+    return min(90, extra * 32)
+
+
+def _level_up_stat_score(changes: list[tuple[float, str]]) -> float:
+    """Reward signed damage, healing, health and crit upgrades on spell cards."""
+    points = 0.0
+    for change, effect in changes:
+        gain = max(0.0, change)
+        if "critical strike" in effect or re.search(r"\bcrit\b", effect):
+            points += min(25, gain * 2.5)
+        elif "max health" in effect or "maximum health" in effect:
+            points += min(30, gain * .85)
+        elif "damage reduction" in effect:
+            points += min(15, gain * .5)
+        elif "damage" in effect and "damage taken" not in effect:
+            points += min(35, gain * .7)
+        elif "healing" in effect:
+            points += min(25, gain * 1.3)
+    return points
+
+
 def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None,
                 lines: tuple[TextLine, ...] = ()) -> Card:
-    """Favor shorter cooldowns, wider areas and longer-lasting spells and totems."""
+    """Favor extra targets, stronger spells, healing and useful spell upgrades."""
     priorities = {
         "healing wave": 24,
         "earth shock": 23,
@@ -202,7 +227,11 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     def score(card: Card) -> float:
         name = canonical_spell(card.name)
         points = priorities.get(name, 5) + rarity_points.get(card.rarity, 0)
-        points += _spell_bonus_score(_changes(_card_text(card, lines)))
+        column = _card_text(card, lines)
+        changes = _changes(column)
+        points += _extra_target_score(column)
+        points += _spell_bonus_score(changes)
+        points += _level_up_stat_score(changes)
         if name == "healing wave" and known_spells is not None and name not in known_spells:
             points += 8
         if name == "healing wave" and health is not None and health < 0.7:
@@ -232,7 +261,7 @@ def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...]) -> Car
     def score(card: Card) -> float:
         column = _card_text(card, lines)
         changes = _changes(column)
-        points = rarity_points.get(card.rarity, 0) + _spell_bonus_score(changes)
+        points = rarity_points.get(card.rarity, 0) + _spell_bonus_score(changes) + _extra_target_score(column)
         found: set[str] = set()
         for change, effect in changes:
             value = min(100.0, max(0.0, change))

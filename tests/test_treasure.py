@@ -52,14 +52,19 @@ class TreasureTests(unittest.TestCase):
         self.assertEqual(self.pick("+ 30% spell duration", "+18% damage"), 1)
         self.assertEqual(self.pick("+28% » +30% totem duration", "-12% cooldowns"), 2)
 
+    def test_explicit_extra_target_on_treasure(self):
+        self.assertEqual(self.pick("+1 target", "+18% damage"), 1)
+        self.assertEqual(self.pick("+1 targets", "+5% max health",
+                                   rarities=("EPIC", "LEGENDARY")), 2)
+
 
 class LevelUpTests(unittest.TestCase):
     cards = (Card(1, "Magma Totem", "COMMON", False, .28, .54),
              Card(2, "Healing Wave", "UNCOMMON", False, .50, .54),
              Card(3, "Lightning Bolt", "COMMON", False, .72, .54))
 
-    def pick(self, area, cooldown):
-        lines = (TextLine(area, .28, .61, 1), TextLine("+5% healing", .50, .61, 1),
+    def pick(self, area, cooldown, healing="+5% healing"):
+        lines = (TextLine(area, .28, .61, 1), TextLine(healing, .50, .61, 1),
                  TextLine(cooldown, .72, .61, 1))
         return choose_card(self.cards, .90, {"healing wave"}, lines).name
 
@@ -71,11 +76,38 @@ class LevelUpTests(unittest.TestCase):
 
     def test_totem_duration_is_an_upgrade_but_base_duration_is_not(self):
         self.assertEqual(self.pick("+ 22% duration", "-5% cooldown"), "Magma Totem")
-        self.assertEqual(self.pick("Lasts for 21 sec.", "-5% cooldown"), "Lightning Bolt")
-        self.assertEqual(self.pick("-15% duration", "-5% cooldown"), "Lightning Bolt")
+        self.assertEqual(self.pick("Lasts for 21 sec.", "-5% cooldown", healing=""), "Lightning Bolt")
+        self.assertEqual(self.pick("-15% duration", "-5% cooldown", healing=""), "Lightning Bolt")
 
     def test_duration_and_cooldown_stack_on_one_card(self):
         self.assertEqual(self.pick("+15% duration -7% cooldown", "-10% cooldown"), "Magma Totem")
+
+    def test_extra_target_beats_moderate_area_or_damage(self):
+        self.assertEqual(self.pick("+18% area", "+1 targets"), "Lightning Bolt")
+        self.assertEqual(self.pick("+34% damage", "+ 1 target"), "Lightning Bolt")
+        self.assertEqual(self.pick("+18% area", "strikes 2 targets"), "Magma Totem")
+
+    def test_extra_target_applies_to_totems(self):
+        totem = Card(1, "Searing Totem", "COMMON", False, .28, .54)
+        chain = Card(2, "Chain Lightning", "COMMON", False, .72, .54)
+        lines = (TextLine("+1 targets", .28, .61, 1),
+                 TextLine("+30% damage", .72, .61, 1))
+        self.assertEqual(choose_card((totem, chain), .9, set(), lines), totem)
+
+    def test_damage_and_healing_upgrades_count(self):
+        self.assertEqual(self.pick("+10% area", "+34% damage"), "Lightning Bolt")
+        heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
+        bolt = Card(2, "Lightning Bolt", "COMMON", False, .72, .54)
+        lines = (TextLine("+9% healing", .28, .61, 1),
+                 TextLine("-7% cooldown", .72, .61, 1))
+        self.assertEqual(choose_card((heal, bolt), .5, {"healing wave"}, lines), heal)
+
+    def test_crit_and_max_health_upgrades_count(self):
+        first = Card(1, "Lightning Bolt", "COMMON", False, .28, .54)
+        second = Card(2, "Lightning Bolt", "COMMON", False, .72, .54)
+        lines = (TextLine("+4% critical strike", .28, .61, 1),
+                 TextLine("+10% max health", .72, .61, 1))
+        self.assertEqual(choose_card((first, second), .9, set(), lines), first)
 
     def test_learn_healing_wave_in_final_slot_before_ordinary_upgrades(self):
         heal = Card(1, "Healing Wave", "UNCOMMON", True, .28, .54)
@@ -86,3 +118,10 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((heal, spell), .75, set(), lines[1:]), spell)
         legendary = Card(2, "Searing Totem", "LEGENDARY", False, .72, .54)
         self.assertEqual(choose_card((heal, legendary), .75, set(), lines), legendary)
+
+    def test_legendary_stays_ahead_of_extra_targets(self):
+        targets = Card(1, "Lightning Bolt", "EPIC", False, .28, .54)
+        legendary = Card(2, "Magma Totem", "LEGENDARY", False, .72, .54)
+        lines = (TextLine("+2 targets", .28, .61, 1),
+                 TextLine("+5% damage", .72, .61, 1))
+        self.assertEqual(choose_card((targets, legendary), .9, set(), lines), legendary)
