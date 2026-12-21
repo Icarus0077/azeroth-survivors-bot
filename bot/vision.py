@@ -171,30 +171,52 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
 
 
 def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...]) -> Card:
-    """Favor Legendary loot, then useful healing, defense and damage."""
+    """Favor Legendary loot, then health, damage and critical strike bonuses."""
     rarity_points = {"UNKNOWN": 0, "COMMON": 1, "UNCOMMON": 4, "RARE": 8, "EPIC": 13, "LEGENDARY": 20}
 
     def score(card: Card) -> float:
         column = " ".join(line.text.lower() for line in lines if abs(line.x - card.x) < 0.11 and 0.55 < line.y < 0.75)
-        points = rarity_points.get(card.rarity, 0)
+        points = float(rarity_points.get(card.rarity, 0))
+        found: set[str] = set()
+        for amount, effect in re.findall(r"\+(\d+(?:[.,]\d+)?)\s*%\s*([^+]+)", column):
+            value = min(float(amount.replace(",", ".")), 100.0)
+            if "critical strike" in effect or re.search(r"\bcrit\b", effect):
+                points += min(value * 2.5, 25)
+                found.add("crit")
+            elif "max health" in effect or "maximum health" in effect:
+                points += min(value * .85, 30)
+                found.add("health")
+            elif "damage reduction" in effect:
+                points += min(value * .5, 15)
+                found.add("defense")
+            elif "damage" in effect:
+                points += min(value * .8, 35)
+                found.add("damage")
+        if "max health" in column and "health" not in found:
+            points += 14
+        if ("critical strike" in column or re.search(r"\bcrit\b", column)) and "crit" not in found:
+            points += 14
+        if "damage reduction" in column and "defense" not in found:
+            points += 5
+        other_damage = column.replace("damage reduction", "").replace("damage taken", "")
+        if "damage" in other_damage and "damage" not in found and "heals you" not in column:
+            points += 12
         if "empowers" in column:
-            points += 18
+            points += 12
         if "heals you" in column:
-            points += 12
+            points += 10
         if "each kill heals" in column:
-            points += 8
-        if "max health" in column:
-            points += 12
-        if "damage reduction" in column:
-            points += 15
-        if "damage" in column:
+            points += 7
+        if "return to life" in column:
+            points += 10
+        if "critical hits" in column and ("burn" in column or "bleed" in column):
             points += 6
-        if "critical strike" in column:
-            points += 3
-        if "cooldowns" in column:
+        if "area of effect" in column:
+            points += 8
+        if "cooldown" in column:
             points += 8
         if "replaces" in column:
-            points -= 25
+            points -= 10
         if card.name == "UNKNOWN":
             points -= 20
         return points
