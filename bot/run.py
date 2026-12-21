@@ -10,9 +10,10 @@ import time
 
 import mss
 
+from bot.buildings import detect_building
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
-from bot.minimap import find_cache
+from bot.minimap import bank_turn, find_cache
 from bot.mouse import click_client
 from bot.movement import Movement
 from bot.terrain import detect_water
@@ -68,6 +69,10 @@ def main() -> None:
                     break
                 if not game_is_foreground(hwnd):
                     keyboard.release_all()
+                    # Let the user switch windows freely while the game is paused.
+                    if last_state == "pause_menu":
+                        time.sleep(0.2)
+                        continue
                     if last_state != "focus_lost":
                         log("focus_lost")
                         last_state = "focus_lost"
@@ -91,6 +96,9 @@ def main() -> None:
                         last_game_seconds = int(minute) * 60 + int(second)
                 if observation.state == "occluded":
                     keyboard.release_all()
+                    if last_state == "pause_menu":
+                        time.sleep(0.2)
+                        continue
                     if last_state != "occluded":
                         log("occluded")
                         last_state = "occluded"
@@ -113,7 +121,7 @@ def main() -> None:
                     keyboard.release_all()
                     outcome = observation.state
                     break
-                if observation.state in ("menu", "main_menu", "armory"):
+                if observation.state in ("menu", "main_menu", "armory", "armory_character", "left_run"):
                     keyboard.release_all()
                     outcome = observation.state
                     break
@@ -130,7 +138,7 @@ def main() -> None:
                         time.sleep(0.25)
                         continue
                     if now - last_click > 0.8:
-                        card = (choose_card(observation.cards, last_health, known_spells)
+                        card = (choose_card(observation.cards, last_health, known_spells, observation.lines)
                                 if observation.state == "level_up" else choose_treasure(observation.cards, observation.lines))
                         log("card", number=card.number, name=card.name, rarity=card.rarity,
                             screen=observation.state, choices=[c.__dict__ for c in observation.cards])
@@ -142,24 +150,47 @@ def main() -> None:
                     continue
                 if observation.state == "ready":
                     keyboard.tap(VK["W"], 0.3)
+                    movement.walked_forward = True
                     time.sleep(0.2)
+                    continue
+                if observation.timer is None and observation.health is None:
+                    keyboard.release_all()
+                    time.sleep(.1)
                     continue
                 boundary_count = sum("CANNOT LEAVE THE BATTLEFIELD" in line.text.upper() and line.x < 0.25 and line.y > 0.7
                                      for line in observation.lines)
                 boundary = boundary_count >= 2
                 water = detect_water(image)
-                cache = None if (last_game_seconds >= 13 * 60 or observation.boss_active or
+                building = detect_building(image)
+                inland = bank_turn(image) if not (building.inside or building.turn_away or water.risk) else None
+                cache = None if (building.inside or building.turn_away or water.risk or inland is not None or
+                                 last_game_seconds >= 13 * 60 or observation.boss_active or
                                  (observation.health is not None and observation.health < 0.4)) else find_cache(image)
-                movement_result = movement.step(keyboard, boundary, water, cache)
+                was_inside = movement.inside
+                movement_result = movement.step(keyboard, boundary, water, cache, building, inland)
                 if movement_result == "stop":
                     outcome = "stopped_f8"
                     break
+                if was_inside and not building.inside:
+                    log("building_left", timer=observation.timer)
+                if movement_result.startswith("building_"):
+                    log(movement_result, timer=observation.timer, inside=building.inside,
+                        turn=building.turn_away,
+                        exit_x=None if building.exit_x is None else round(building.exit_x, 2))
+                    if movement_result == "building_avoidance" or (building.inside and not was_inside):
+                        image.save(run_dir / f"building-{int(now-start):04d}.png")
                 if movement_result == "boundary_recovery":
                     log("boundary_recovery", timer=observation.timer, health=observation.health)
-                if movement_result == "water_avoidance":
-                    log("water_avoidance", timer=observation.timer, health=observation.health,
+                if movement_result in ("water_avoidance", "water_retrace", "shore_climb"):
+                    log(movement_result, timer=observation.timer, health=observation.health,
+                        surrounded=water.surrounded,
                         left=round(water.left, 2), ahead=round(water.ahead, 2),
                         right=round(water.right, 2), underfoot=round(water.underfoot, 2))
+                if movement_result == "shore_escape":
+                    log("shore_escape", timer=observation.timer, ahead=round(water.ahead, 2),
+                        underfoot=round(water.underfoot, 2))
+                if movement_result == "bank_turn" and inland is not None:
+                    log("bank_turn", timer=observation.timer, degrees=round(inland))
                 if movement_result == "cache_seek" and cache is not None:
                     log("cache_seek", key=movement.last_cache_key, distance=round(cache.distance, 1),
                         forward=round(cache.forward, 1), right=round(cache.right, 1))

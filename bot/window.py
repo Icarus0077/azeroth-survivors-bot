@@ -31,14 +31,18 @@ class Bounds:
         return dict(left=self.left, top=self.top, width=self.width, height=self.height)
 
 
+def _game_tab_active(hwnd: int) -> bool:
+    title = win32gui.GetWindowText(hwnd)
+    return "Azeroth Survivors" in title and "Brave" in title
+
+
 def find_game_window() -> int:
     matches: list[int] = []
 
     def visit(hwnd: int, _unused: object) -> None:
         if not win32gui.IsWindowVisible(hwnd):
             return
-        title = win32gui.GetWindowText(hwnd)
-        if "Azeroth Survivors" in title and "Brave" in title:
+        if _game_tab_active(hwnd):
             matches.append(hwnd)
 
     win32gui.EnumWindows(visit, None)
@@ -49,7 +53,9 @@ def find_game_window() -> int:
 
 def game_is_foreground(hwnd: int) -> bool:
     foreground = win32gui.GetForegroundWindow()
-    return bool(foreground and win32gui.GetAncestor(foreground, win32con.GA_ROOT) == hwnd)
+    # Brave keeps the same window handle when the user switches tabs.
+    return bool(foreground and win32gui.GetAncestor(foreground, win32con.GA_ROOT) == hwnd
+                and _game_tab_active(hwnd))
 
 
 def activate_game_window(hwnd: int) -> bool:

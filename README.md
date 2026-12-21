@@ -7,9 +7,12 @@ Lokale bot voor [Azeroth Survivors](https://wow.aethus.pl/) in Brave op Windows.
 1. Open de gewenste zone in Brave. Het scherm mag al `Move to Begin` tonen.
 2. Dubbelklik op `start_bot.cmd` in deze map.
 3. De bot brengt Brave naar voren. Als Windows dat niet toestaat, zet het spelvenster binnen 60 seconden zelf vooraan. Laat het venster zichtbaar tijdens de run.
-4. Druk **F8** om te stoppen. De bot laat daarbij ingedrukte toetsen los.
+4. Druk **Esc** om het spel te pauzeren. Zodra de bot het pauzescherm herkent, wacht hij tot je in het speltabblad op **Resume** klikt of opnieuw op **Esc** drukt. De tijdslimiet van 45 minuten loopt tijdens een pauze door.
+5. Houd **F8** ingedrukt tot de bot stopt. Hij laat dan de ingedrukte toetsen los.
 
-Na een herkende overwinning of nederlaag gaat de bot naar de Armory, trekt nieuw gevonden uitrusting van een hogere tier aan en keert terug naar het hoofdmenu. Legendary krijgt voorrang; de bestaande vierdelige Earthfury-bonus wordt bij gewone upgrades beschermd. Daarna stopt hij, zodat jij de volgende zone kunt starten. Bij focusverlies laat hij toetsen los. Als het Codex-venster het spel bedekte, brengt hij Brave zelf terug; bij een ander venster wacht hij tot Brave weer vooraan staat. Elke run schrijft screenshots en `events.jsonl` naar een eigen map onder `artifacts/runs/`.
+Na een herkende overwinning of nederlaag gaat de bot naar de Armory, trekt nieuw gevonden uitrusting van een hogere tier aan en keert terug naar het hoofdmenu. Legendary krijgt voorrang. De bot beschermt de bestaande vierdelige Earthfury-bonus bij gewone upgrades. Daarna stopt hij, zodat jij de volgende zone kunt starten.
+
+Bij focusverlies of het wisselen van tabblad laat de bot toetsen los. Als Codex het spel tijdens het spelen bedekt, probeert de bot Brave terug te brengen. Bij een ander venster of een herkende pauze wacht hij tot je het spel weer vooraan zet. Elke run schrijft screenshots en `events.jsonl` naar een eigen map onder `artifacts/runs/`.
 
 De bot gebruikt de bestaande browser-save en verandert talenten niet. Maak voor een proef zelf een save-export via het spelmenu. `.sav`-bestanden worden niet naar GitHub gepusht.
 
@@ -28,10 +31,24 @@ Handmatig starten met een andere tijdslimiet:
 .venv\Scripts\python.exe -m bot.run --max-seconds 2700
 ```
 
-Als de bot na een resultaat de Armory niet kon bijwerken, kun je de uitrustingsstap opnieuw uitvoeren vanaf het resultaat of het hoofdmenu met `.venv\Scripts\python.exe -m bot.equipment_flow`.
+Als de bot na een resultaat de Armory niet kon bijwerken, kun je de uitrustingsstap opnieuw uitvoeren vanaf het resultaat, het hoofdmenu of de Armory met `.venv\Scripts\python.exe -m bot.equipment_flow`.
 
 ## Werking en status
 
-De bot leest screenshots van het Brave-venster met OCR, herkent het beginscherm, level-up kaarten, schatkistkeuzes en eindmeldingen, kiest Shaman-spreuken op naam en zeldzaamheid, en geeft herkende Legendary-schatitems voorrang. Bij andere schatten weegt hij de zichtbare percentages voor maximale gezondheid, schade en critical strike mee. Hij volgt rode kistmarkeringen op de minimap tot 13:00 speeltijd en schakelt daarna over op rondlopen om de laatste bazen te overleven. Bij vermoedelijk water stuurt hij zijwaarts naar de oever; water vermijden gaat vóór kisten ophalen. OCR draait op 75% van de schermgrootte en de bewegingspulsen zijn kort, zodat nieuwe informatie sneller een actie kan veranderen. Alle toets- en muisinvoer is aan vensterfocus gebonden. Hij zoekt een bestaand venster met `Azeroth Survivors` en `Brave` in de titel.
+De bot leest screenshots van het Brave-venster met OCR op 75% van de schermgrootte. Alle toets- en muisinvoer is aan vensterfocus gebonden. De bot zoekt een bestaand venster met `Azeroth Survivors` en `Brave` in de titel.
 
-Arathi Basin is de eerste proefzone. Een eerdere run op 21 december 2026 opende 11 caches, versloeg 3 guardians en 4 bazen, en verloor op 16:06. Een tweede run verloor rond 07:03. Daarin behandelde de waterherkenning de grijze Blacksmith-muren als water, waardoor de bot bij het gebouw bleef en geen extra kisten bereikte. De waterherkenning gebruikt nu ook de groenige tint van de rivier; dit verwijderde de foutieve waarschuwing op vijf opgeslagen beelden van die run. Dit moet nog tijdens een nieuwe run worden getest. De uitrustingsstap is na de tweede run vanaf het hoofdmenu opnieuw uitgevoerd; er was geen betere uitrusting beschikbaar. Een overwinning is nog niet aangetoond. De aanpak voor alle 13 campagnezones moet per zone met een volledige run worden gevalideerd; terrein, baasmechanieken en andere keuzevensters kunnen aanpassingen vragen. Heroic en een echte achtergrondmodus zijn latere fasen. De achtergrondmodus vraagt een andere besturing dan de huidige invoer naar het actieve Brave-venster.
+Bij level-ups en schatten krijgen herkende Legendary-kaarten voorrang. De bot geeft extra gewicht aan kortere cooldowns en een groter aanvalsgebied. Hij weegt ook de Shaman-spreuk, gezondheid, schade en critical strike mee. Bij upgrades telt het verschil tussen de oude en de nieuwe waarde. Zo levert een verandering van −15% naar −24% cooldowns 9 procentpunten winst op. De bot volgt rode kistmarkeringen op de minimap tot 13:00 speeltijd en schakelt daarna over op rondlopen om de laatste bazen te overleven.
+
+### Gebouwen en water
+
+Water en gebouwen ontwijken gaat vóór kisten ophalen. Bij een kist achter de speler draait de bot eerst en bekijkt hij de route opnieuw. Bij de smederij in Arathi Basin zoekt hij naar een gevel met deurposten en balken. Hij draait naar de vrijere kant en negeert kistmarkeringen tijdelijk. Als de minimap zwart wordt met de spelerspijl nog zichtbaar, probeert hij de laatste stap terug te zetten. Blijft hij binnen, dan zoekt hij naar gras door een opening en draait hij naar die uitgang.
+
+Voor de rivier kijkt de bot naar de kleur van het water voor de speler en rond de voeten. Op de minimap let hij op een groenige strook vlak bij de spelerspijl. Op die manier kan hij ook bij slecht zicht al landinwaarts draaien. Bij een plotselinge waterwaarschuwing na een stap vooruit probeert hij die stap terug te zetten.
+
+De herkenning is afgestemd op het zichtbare spelvenster in Arathi Basin. Een andere schermindeling, gevechtseffecten, andere gevels of een uitgang zonder zichtbaar gras kunnen de herkenning verstoren. Met `.venv\Scripts\python.exe -m unittest discover -s tests` kun je de tests uitvoeren zonder het spel te bedienen.
+
+### Teststatus
+
+Arathi Basin is de eerste proefzone. Een eerdere run bereikte 16:06 en versloeg vier bazen. De proef met gebouwherkenning op 21 december 2026 eindigde na 10:05 met acht geopende kisten, vijf guardians en twee verslagen bazen. De bot meldde geen binnenruimte, maar kwam in de rivier tussen de rotsen vast te zitten. Na een pauze op 09:29 is de bot bijgewerkt en hervat. De extra waarschuwing via de minimap is pas na afloop toegevoegd. Op het opgeslagen beeld van 07:18 kiest hij nu een bocht weg van de rivier. Dit moet nog in een nieuwe run worden bevestigd.
+
+Een overwinning is nog niet aangetoond. De andere zones vragen afzonderlijke praktijktests. Heroic, de Windows-app en de achtergrondmodus zijn voor later.

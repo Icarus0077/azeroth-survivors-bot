@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import time
 
+from bot.buildings import BuildingEstimate
 from bot.keyboard import GameKeyboard, VK
 from bot.minimap import CacheBearing
 from bot.terrain import WaterEstimate
@@ -16,6 +18,7 @@ class Movement:
         self.last_recovery = float("-inf")
         self.shore_direction: str | None = None
         self.shore_escape_until = float("-inf")
+        self.shore_turn_needed = False
         self.water_attempts = 0
         self.best_underfoot = float("inf")
         self.avoid_cache_until = float("-inf")
@@ -24,6 +27,10 @@ class Movement:
         self.cache_progress_at = time.monotonic()
         self.roam_phase = 0
         self.roam_phase_since = time.monotonic()
+        self.walked_forward = False
+        self.inside = False
+        self.retracing = False
+        self.exit_scans = 0
 
     def _wait(self, keyboard: GameKeyboard, seconds: float) -> str | None:
         deadline = time.monotonic() + seconds
@@ -37,16 +44,73 @@ class Movement:
             time.sleep(max(0.0, min(0.05, deadline - time.monotonic())))
         return None
 
+    def _pulse(self, keyboard: GameKeyboard, key: str, seconds: float, action: str) -> str:
+        keyboard.release_all()
+        keyboard.hold(VK[key])
+        try:
+            return self._wait(keyboard, seconds) or action
+        finally:
+            keyboard.release(VK[key])
+
+    def _leave_building(self, keyboard: GameKeyboard, building: BuildingEstimate) -> str:
+        self.shore_direction = None
+        self.shore_turn_needed = False
+        if not self.inside:
+            self.inside = True
+            self.exit_scans = 0
+            # If we just crossed the threshold, immediately undo that step.
+            if self.walked_forward:
+                self.retracing = True
+                return self._pulse(keyboard, "S", .95, "building_retrace")
+        self.retracing = False
+        if building.exit_x is None:
+            self.exit_scans += 1
+            # Change viewpoint if a wall or the character hides the doorway.
+            if self.exit_scans % 10 == 0:
+                return self._pulse(keyboard, "S", .5, "building_reposition")
+            return self._pulse(keyboard, "D", .26, "building_search")
+        self.exit_scans = 0
+        offset = building.exit_x - .5
+        if abs(offset) > .12:
+            turn = "A" if offset < 0 else "D"
+            return self._pulse(keyboard, turn, .68 * abs(offset), "building_align")
+        return self._pulse(keyboard, "W", .65, "building_exit")
+
     def step(self, keyboard: GameKeyboard, boundary_message: bool, water: WaterEstimate,
-             cache: CacheBearing | None) -> str:
+             cache: CacheBearing | None, building: BuildingEstimate = BuildingEstimate(),
+             inland: float | None = None) -> str:
+        if building.inside:
+            return self._leave_building(keyboard, building)
+        walked_forward = self.walked_forward
+        self.walked_forward = False
+        turn_away = building.turn_away or ("D" if self.retracing else None)
+        self.retracing = False
+        if self.inside or building.turn_away:
+            self.inside = False
+            self.cache_best_distance = float("inf")
+            self.roam_phase_since = time.monotonic()
+            self.avoid_cache_until = max(self.avoid_cache_until, self.roam_phase_since + 12)
+            self.roam_phase = 0
+        if turn_away and not water.risk:
+            self.shore_direction = None
+            self.shore_turn_needed = False
+            return self._pulse(keyboard, turn_away, .68, "building_avoidance")
+        if self.shore_turn_needed and self.shore_direction:
+            # Do not advance back towards the river after a successful retreat.
+            self.shore_turn_needed = False
+            return self._pulse(keyboard, self.shore_direction, .9, "water_avoidance")
         if water.risk:
             now = time.monotonic()
+            self.cache_best_distance = float("inf")
             self.avoid_cache_until = now + 20
             self.shore_escape_until = now + 8
             if self.shore_direction is None:
                 self.shore_direction = "A" if water.left <= water.right else "D"
                 self.best_underfoot = water.underfoot
                 self.water_attempts = 0
+                if walked_forward:
+                    self.shore_turn_needed = True
+                    return self._pulse(keyboard, "S", .9 if water.surrounded else .5, "water_retrace")
             elif water.underfoot < self.best_underfoot - .08:
                 self.best_underfoot = water.underfoot
                 self.water_attempts = 0
@@ -55,35 +119,40 @@ class Movement:
                 if self.water_attempts >= 3:
                     self.shore_direction = "D" if self.shore_direction == "A" else "A"
                     self.water_attempts = 0
-            keyboard.release_all()
-            side = VK[self.shore_direction]
-            keyboard.hold(side)
-            if reason := self._wait(keyboard, 0.9):
-                return reason
-            keyboard.release(side)
-            return "water_avoidance"
+            # If already in the river, turning alone cannot reach land. Try a
+            # short step only when both sections ahead look clear of water.
+            if (water.surrounded and water.ahead < .25 and water.underfoot < .25
+                    and not turn_away and not walked_forward):
+                self.walked_forward = True
+                return self._pulse(keyboard, "W", .45, "shore_climb")
+            return self._pulse(keyboard, self.shore_direction, .42 if water.surrounded else .9,
+                               "water_avoidance")
+        # A tree or a spell can hide the water from the camera. Steer away
+        # from a nearby river before considering a cache or the roam timer.
+        if inland is not None and not boundary_message:
+            self.roam_phase_since = time.monotonic()
+            self.cache_best_distance = float("inf")
+            self.avoid_cache_until = max(self.avoid_cache_until, self.roam_phase_since + 8)
+            if abs(inland) > 35:
+                side = "D" if inland > 0 else "A"
+                return self._pulse(keyboard, side, min(.7, abs(inland) / 140), "bank_turn")
         if self.shore_direction is not None and time.monotonic() < self.shore_escape_until:
-            keyboard.release_all()
-            keyboard.hold(VK[self.shore_direction])
-            if reason := self._wait(keyboard, 0.8):
-                return reason
-            keyboard.release_all()
-            return "shore_escape"
+            # A/D rotate the camera. Continuing to hold them on dry ground
+            # can bring the river back into view and restart the same turn.
+            if water.ahead > .32 or water.underfoot > .25:
+                return self._pulse(keyboard, self.shore_direction, .26, "shore_scan")
+            self.walked_forward = True
+            self.shore_direction = None
+            self.roam_phase_since = time.monotonic()
+            return self._pulse(keyboard, "W", .45, "shore_escape")
         self.shore_direction = None
         if boundary_message and time.monotonic() - self.last_recovery > 12:
             self.last_recovery = time.monotonic()
-            self.roam_phase = (self.roam_phase + 2) % 4
-            self.roam_phase_since = time.monotonic()
-            keyboard.release_all()
-            keyboard.hold(VK["S"])
-            if reason := self._wait(keyboard, 0.6):
-                return reason
-            keyboard.release(VK["S"])
-            keyboard.hold(VK["D"])
-            if reason := self._wait(keyboard, 0.6):
-                return reason
-            keyboard.release(VK["D"])
-            return "boundary_recovery"
+            self.avoid_cache_until = max(self.avoid_cache_until, self.last_recovery + 7)
+            self.cache_best_distance = float("inf")
+            self.roam_phase = 1
+            self.roam_phase_since = self.last_recovery
+            return self._pulse(keyboard, "D", 1.05, "boundary_recovery")
         if cache is not None and time.monotonic() > self.avoid_cache_until:
             now = time.monotonic()
             if cache.distance < self.cache_best_distance - 1.5 or cache.distance > self.cache_best_distance + 18:
@@ -93,34 +162,26 @@ class Movement:
                 self.avoid_cache_until = now + 20
                 self.cache_best_distance = float("inf")
                 self.cache_progress_at = now
-                keyboard.release_all()
-                keyboard.hold(VK["S"])
-                if reason := self._wait(keyboard, 0.5):
-                    return reason
-                keyboard.release(VK["S"])
+                self.roam_phase_since = now
                 side = "A" if cache.right < 0 else "D"
-                keyboard.hold(VK[side])
-                if reason := self._wait(keyboard, 0.9):
-                    return reason
-                keyboard.release(VK[side])
-                return "cache_stuck"
-            if abs(cache.right) > abs(cache.forward) * 0.75:
+                return self._pulse(keyboard, side, .9, "cache_stuck")
+            # Face the route before approaching a cache. Backing toward a
+            # marker can cross an unseen doorway behind the camera.
+            if cache.forward <= 0 or abs(cache.right) > cache.forward * 0.75:
                 key = "D" if cache.right > 0 else "A"
+                angle = abs(math.atan2(cache.right, cache.forward))
+                seconds = min(.7, angle / math.radians(140))
             else:
-                key = "W" if cache.forward > 0 else "S"
+                key = "W"
+                self.walked_forward = True
+                seconds = .45 if cache.distance < 40 else .7
             self.last_cache_key = key
-            keyboard.hold(VK[key])
-            if reason := self._wait(keyboard, 0.45 if cache.distance < 40 else 0.7):
-                return reason
-            keyboard.release(VK[key])
-            return "cache_seek"
+            return self._pulse(keyboard, key, seconds, "cache_seek")
+        # Walk only where the camera has just checked the path. Turn once
+        # between stretches so we never roam backwards into an unseen house.
         if time.monotonic() - self.roam_phase_since > 7:
-            self.roam_phase = (self.roam_phase + 1) % 4
+            self.roam_phase = (self.roam_phase + 1) % 2
             self.roam_phase_since = time.monotonic()
-        keyboard.release_all()
-        key = ("W", "D", "S", "A")[self.roam_phase]
-        keyboard.hold(VK[key])
-        if reason := self._wait(keyboard, 0.8):
-            return reason
-        keyboard.release(VK[key])
-        return "move"
+            return self._pulse(keyboard, "D" if self.roam_phase else "A", .68, "move")
+        self.walked_forward = True
+        return self._pulse(keyboard, "W", .65, "move")

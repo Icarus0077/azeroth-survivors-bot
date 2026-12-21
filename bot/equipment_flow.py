@@ -11,7 +11,7 @@ from PIL import Image
 
 from bot.armory import GearCell, choose_upgrades, equipped_names, scan_grid
 from bot.keyboard import GameKeyboard
-from bot.mouse import click_client
+from bot.mouse import click_client, move_client
 from bot.vision import Observation, Vision
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
                         find_game_window, game_is_foreground, restore_from_assistant_window)
@@ -58,8 +58,9 @@ def _click_label(hwnd: int, image: Image.Image, observation: Observation, label:
 def _safe_grid(image: Image.Image, observation: Observation) -> tuple[tuple[GearCell, ...], dict[str, str]]:
     cells = scan_grid(image)
     names = equipped_names(observation.lines)
-    if observation.state != "armory" or sum(cell.equipped for cell in cells) != 10 or len(names) < 9:
-        raise RuntimeError("Armory grid or equipped names could not be read reliably")
+    slots = [cell.slot for cell in cells if cell.equipped]
+    if observation.state != "armory" or len(slots) != 10 or len(set(slots)) != 10 or len(names) < 9:
+        raise RuntimeError(f"Armory grid unclear: {len(slots)} badges, {len(set(slots))} slots, {len(names)} names")
     return cells, names
 
 
@@ -74,29 +75,48 @@ def equip_after_run(hwnd: int, grabber: mss.MSS, vision: Vision, end_image: Imag
         end_image, end_observation = read_until(end_observation.state)
         if not _click_label(hwnd, end_image, end_observation, "MAIN MENU", (.5, .75), (.85, .98)):
             raise RuntimeError("Could not find Main Menu on the result screen")
-    elif end_observation.state != "main_menu":
+    elif end_observation.state not in ("main_menu", "armory", "armory_character"):
         return
-    image, observation = read_until("main_menu")
-    if not _click_label(hwnd, image, observation, "ARMORY", (.3, .6), (.5, .7)):
-        raise RuntimeError("Could not find Armory on the main menu")
-    image, observation = read_until(("armory", "armory_character"))
+    image, observation = read_until(("main_menu", "armory", "armory_character"))
+    # The menu can be visible before it accepts the first click after a run.
+    # Only retry when a fresh frame still shows the menu and its Armory label.
+    for attempt in range(3):
+        if observation.state != "main_menu":
+            break
+        if not _click_label(hwnd, image, observation, "ARMORY", (.3, .6), (.5, .7)):
+            raise RuntimeError("Could not find Armory on the main menu")
+        time.sleep(.45)
+        image, observation = read_until(("armory", "armory_character", "main_menu"))
+        if observation.state != "main_menu":
+            break
+        log("armory_still_on_menu", attempt=attempt + 1)
+    else:
+        raise RuntimeError("Armory did not open after three confirmed menu clicks")
     if observation.state == "armory_character":
         if not _click_label(hwnd, image, observation, "COLLECTION", (.42, .55), (.18, .28)):
             raise RuntimeError("Could not open Armory Collection")
         image, observation = read_until("armory")
+    def read_grid() -> tuple[Image.Image, Observation, tuple[GearCell, ...], dict[str, str]]:
+        # A hover cursor can cover an equipped badge or open an item tooltip.
+        if not move_client(hwnd, round(image.width * .86), round(image.height * .48)):
+            raise RuntimeError("Armory lost focus")
+        time.sleep(.25)
+        grid_image, grid_observation = read_until("armory", seconds=5)
+        cells, names = _safe_grid(grid_image, grid_observation)
+        return grid_image, grid_observation, cells, names
+
+    image, observation, cells, names = read_grid()
     for _ in range(10):
-        cells, names = _safe_grid(image, observation)
         upgrades = choose_upgrades(cells, names)
         if not upgrades:
+            log("equipment_checked", slots=sum(cell.equipped for cell in cells), upgrades=0)
             break
         selected = upgrades[0]
         current = next((cell for cell in cells if cell.slot == selected.slot and cell.equipped), None)
         if not click_client(hwnd, selected.x, selected.y, button="right"):
             raise RuntimeError(f"Could not equip {selected.slot} {selected.rarity}")
-        time.sleep(.25)
-        image, observation = read_until("armory", seconds=5)
-        after = scan_grid(image)
-        if not any(cell.slot == selected.slot and cell.rarity == selected.rarity and cell.equipped for cell in after):
+        image, observation, cells, names = read_grid()
+        if not any(cell.slot == selected.slot and cell.rarity == selected.rarity and cell.equipped for cell in cells):
             raise RuntimeError(f"Equipment change did not register: {selected.slot} {selected.rarity}")
         log("equip", slot=selected.slot, from_rarity=current.rarity if current else None,
             to_rarity=selected.rarity)
@@ -107,7 +127,7 @@ def equip_after_run(hwnd: int, grabber: mss.MSS, vision: Vision, end_image: Imag
 
 
 def main() -> None:
-    """Retry the equipment update from a result screen or the main menu."""
+    """Retry the equipment update from a result screen, the main menu or Armory."""
     enable_dpi_awareness()
     hwnd = find_game_window()
     if not activate_game_window(hwnd):
@@ -116,8 +136,8 @@ def main() -> None:
         vision = Vision()
         image = capture_client(hwnd, grabber)
         observation = vision.observe(image)
-        if observation.state not in {"victory", "defeat", "main_menu"}:
-            raise SystemExit(f"Expected a result screen or the main menu, found {observation.state}")
+        if observation.state not in {"victory", "defeat", "main_menu", "armory", "armory_character"}:
+            raise SystemExit(f"Expected a result screen, main menu or Armory, found {observation.state}")
         equip_after_run(hwnd, grabber, vision, image, observation,
                         lambda kind, **fields: print(json.dumps({"kind": kind, **fields}), flush=True))
 

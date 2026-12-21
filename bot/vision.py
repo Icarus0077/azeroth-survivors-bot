@@ -92,8 +92,14 @@ class Vision:
         headline = " ".join(line.text.upper() for line in lines if 0.25 < line.x < 0.75 and 0.1 < line.y < 0.37)
         menu_title = " ".join(line.text.upper() for line in lines if 0.3 < line.x < 0.7 and 0.17 < line.y < 0.31).replace("8", "S")
         menu_tabs = " ".join(line.text.upper() for line in lines if 0.2 < line.x < 0.7 and 0.245 < line.y < 0.30)
-        if any(line.text.upper() == "CODEX" and line.x < 0.18 and line.y < 0.25 for line in lines):
+        sidebar = {line.text.strip().upper() for line in lines if line.x < .18 and line.y < .25}
+        if "CODEX" in sidebar or ("ODEX" in sidebar and "NIEUWE CHAT" in sidebar):
             state = "occluded"
+        elif "PRESS ESCAPE TO RESUME" in joined or (
+            "END RUN" in joined and any(line.text.strip().upper() == "RESUME" and
+                                        .4 < line.x < .6 and .45 < line.y < .65 for line in lines)
+        ):
+            state = "pause_menu"
         elif "PRESS ESCAPE TO GO BACK" in joined and any(
             line.text.upper() == "BACK" and .4 < line.x < .6 and .5 < line.y < .7 for line in lines
         ):
@@ -113,6 +119,8 @@ class Vision:
             state = "treasure"
         elif re.search(r"\bVICTORY\b|\bZONE CLEARED\b|\bYOU WIN\b|\bRUN COMPLETE\b", headline):
             state = "victory"
+        elif "LEFT THE RUN" in headline:
+            state = "left_run"
         elif re.search(r"\bYOU HAVE FALLEN\b|\bDEFEAT\b|\bYOU DIED\b|\bGAME OVER\b|\bRUN FAILED\b|\bYOU HAVE BEEN DEFEATED\b", headline):
             state = "defeat"
         elif any("MOVE TO BEGIN" in line.text.upper() and 0.3 < line.x < 0.7 and 0.3 < line.y < 0.5 for line in lines):
@@ -142,8 +150,42 @@ class Vision:
         return tuple(cards)
 
 
-def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None) -> Card:
-    """Favor Shaman damage, a heal, and upgrades; keep a deterministic fallback."""
+# The game uses a minus sign for faster spells. OCR sometimes drops the
+# arrow between two signed values, e.g. "+67%  +85% area of effect".
+_PERCENT = r"([+-]\s*\d+(?:[.,]\d+)?)\s*%"
+_STAT = re.compile(rf"(?:{_PERCENT}\s*(?:»|›|→|>>|->|=>|>)?\s*)?{_PERCENT}\s*([^+-]+)")
+
+
+def _card_text(card: Card, lines: tuple[TextLine, ...]) -> str:
+    return " ".join(line.text.lower() for line in lines
+                    if abs(line.x - card.x) < .105 and .55 < line.y < .75)
+
+
+def _changes(column: str) -> list[tuple[float, str]]:
+    """Signed percentage-point changes for new bonuses and upgrades."""
+    def number(text: str) -> float:
+        return float("".join(text.split()).replace(",", ".")) if text else 0.0
+
+    column = column.replace("−", "-").replace("–", "-")
+    return [(number(amount) - number(before), effect.strip())
+            for before, amount, effect in _STAT.findall(column)]
+
+
+def _cooldown_area_score(changes: list[tuple[float, str]]) -> float:
+    points = 0.0
+    for change, effect in changes:
+        if effect.startswith("cooldown reduction"):
+            points += min(45, max(-45, change * 3.1))
+        elif effect.startswith("cooldown"):
+            points += min(45, max(-45, -change * 3.1))
+        elif re.match(r"area\b", effect):
+            points += min(45, max(-45, change * 1.4))
+    return points
+
+
+def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None,
+                lines: tuple[TextLine, ...] = ()) -> Card:
+    """Prefer shorter cooldowns and larger areas alongside Shaman spell priorities."""
     priorities = {
         "healing wave": 24,
         "earth shock": 23,
@@ -157,6 +199,7 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     def score(card: Card) -> float:
         name = canonical_spell(card.name)
         points = priorities.get(name, 5) + rarity_points.get(card.rarity, 0)
+        points += _cooldown_area_score(_changes(_card_text(card, lines)))
         if name == "healing wave" and known_spells is not None and name not in known_spells:
             points += 8
         if name == "healing wave" and health is not None and health < 0.7:
@@ -167,19 +210,21 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
             points -= 20
         return points
 
-    return max(cards, key=score)
+    legendary = [card for card in cards if card.rarity == "LEGENDARY" and card.name != "UNKNOWN"]
+    return max(legendary or cards, key=score)
 
 
 def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...]) -> Card:
-    """Favor Legendary loot, then health, damage and critical strike bonuses."""
+    """Favor Legendary loot, cooldowns, area, health, damage and critical strike."""
     rarity_points = {"UNKNOWN": 0, "COMMON": 1, "UNCOMMON": 4, "RARE": 8, "EPIC": 13, "LEGENDARY": 20}
 
     def score(card: Card) -> float:
-        column = " ".join(line.text.lower() for line in lines if abs(line.x - card.x) < 0.11 and 0.55 < line.y < 0.75)
-        points = float(rarity_points.get(card.rarity, 0))
+        column = _card_text(card, lines)
+        changes = _changes(column)
+        points = rarity_points.get(card.rarity, 0) + _cooldown_area_score(changes)
         found: set[str] = set()
-        for amount, effect in re.findall(r"\+(\d+(?:[.,]\d+)?)\s*%\s*([^+]+)", column):
-            value = min(float(amount.replace(",", ".")), 100.0)
+        for change, effect in changes:
+            value = min(100.0, max(0.0, change))
             if "critical strike" in effect or re.search(r"\bcrit\b", effect):
                 points += min(value * 2.5, 25)
                 found.add("crit")
@@ -189,7 +234,7 @@ def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...]) -> Car
             elif "damage reduction" in effect:
                 points += min(value * .5, 15)
                 found.add("defense")
-            elif "damage" in effect:
+            elif "damage" in effect and "damage taken" not in effect:
                 points += min(value * .8, 35)
                 found.add("damage")
         if "max health" in column and "health" not in found:
@@ -211,10 +256,6 @@ def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...]) -> Car
             points += 10
         if "critical hits" in column and ("burn" in column or "bleed" in column):
             points += 6
-        if "area of effect" in column:
-            points += 8
-        if "cooldown" in column:
-            points += 8
         if "replaces" in column:
             points -= 10
         if card.name == "UNKNOWN":

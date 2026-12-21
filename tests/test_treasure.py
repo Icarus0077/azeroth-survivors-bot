@@ -1,0 +1,66 @@
+"""Use the visible change in stats when comparing worn and new treasure."""
+
+import unittest
+
+from bot.vision import Card, TextLine, choose_card, choose_treasure
+
+
+class TreasureTests(unittest.TestCase):
+    def pick(self, first, second, *, rarities=("COMMON", "UNCOMMON")):
+        cards = (Card(1, "First", rarities[0], False, .28, .54),
+                 Card(2, "Second", rarities[1], False, .72, .54))
+        lines = (TextLine(first, .28, .62, 1), TextLine(second, .72, .62, 1))
+        return choose_treasure(cards, lines).number
+
+    def test_six_extra_health_points_do_not_outweigh_damage_and_crit(self):
+        self.assertEqual(self.pick("+40% » +46% max health", "+16% damage +4% critical strike"), 2)
+
+    def test_compare_two_upgrades_by_gain(self):
+        self.assertEqual(self.pick("+61% » +83% damage", "+50%» +57% max health",
+                                   rarities=("UNCOMMON", "EPIC")), 1)
+
+    def test_decimal_comma_and_two_bonuses_on_one_upgrade(self):
+        self.assertEqual(self.pick("+36% » +43% max health, +5,8% » +6,9% damage reduction",
+                                   "+6% critical strike"), 2)
+
+    def test_new_health_bonus_and_legendary_priority(self):
+        self.assertEqual(self.pick("+15% damage", "+26% max health"), 2)
+        self.assertEqual(self.pick("+1% crit", "+50% max health",
+                                   rarities=("LEGENDARY", "EPIC")), 1)
+
+    def test_damage_taken_is_not_attack_damage(self):
+        self.assertEqual(self.pick("+50% damage taken", "+5% damage"), 2)
+
+    def test_shorter_cooldown_beats_small_health_upgrade(self):
+        self.assertEqual(self.pick("-15% » -24% cooldowns", "+40% » +46% max health"), 1)
+        self.assertEqual(self.pick("−14% cooldowns", "+24% max health"), 1)
+
+    def test_longer_cooldown_does_not_get_a_bonus(self):
+        self.assertEqual(self.pick("-20% » -10% cooldowns", "+6% damage"), 2)
+        self.assertEqual(self.pick("+14% cooldowns", "+6% damage"), 2)
+
+    def test_area_uses_the_gain_even_if_ocr_drops_the_arrow(self):
+        self.assertEqual(self.pick("+67%  +85% area of effect", "+12% damage"), 1)
+        self.assertEqual(self.pick("+67%  +68% area of effect", "+12% damage"), 2)
+        self.assertEqual(self.pick("+29% area of effect", "+16% damage +4% critical strike"), 1)
+
+    def test_cooldown_and_area_do_not_displace_legendary(self):
+        self.assertEqual(self.pick("-20% cooldowns +30% area of effect", "+5% max health",
+                                   rarities=("EPIC", "LEGENDARY")), 2)
+
+
+class LevelUpTests(unittest.TestCase):
+    cards = (Card(1, "Magma Totem", "COMMON", False, .28, .54),
+             Card(2, "Healing Wave", "UNCOMMON", False, .50, .54),
+             Card(3, "Lightning Bolt", "COMMON", False, .72, .54))
+
+    def pick(self, area, cooldown):
+        lines = (TextLine(area, .28, .61, 1), TextLine("+5% healing", .50, .61, 1),
+                 TextLine(cooldown, .72, .61, 1))
+        return choose_card(self.cards, .90, {"healing wave"}, lines).name
+
+    def test_prefers_area_on_magma_totem(self):
+        self.assertEqual(self.pick("+33% area", "-5% cooldown"), "Magma Totem")
+
+    def test_prefers_faster_lightning_bolt(self):
+        self.assertEqual(self.pick("+12% area", "-13% cooldown"), "Lightning Bolt")

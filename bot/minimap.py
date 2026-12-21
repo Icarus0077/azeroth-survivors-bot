@@ -1,4 +1,4 @@
-"""Locate the nearest cache and the player heading on the fixed north-up minimap."""
+"""Locate caches and river banks on the fixed north-up minimap."""
 
 from __future__ import annotations
 
@@ -41,7 +41,16 @@ def find_cache(image: Image.Image) -> CacheBearing | None:
     if not caches:
         return None
     distance, dx, dy = min(caches)
+    heading = _heading(rgb, sx, sy)
+    if heading is None:
+        return None
+    heading_x, heading_y = heading
+    forward = dx * heading_x + dy * heading_y
+    right = -dx * heading_y + dy * heading_x
+    return CacheBearing(distance, float(forward), float(right))
 
+
+def _heading(rgb: np.ndarray, sx: float, sy: float) -> tuple[float, float] | None:
     ax0, ax1 = round(1574 * sx), round(1626 * sx)
     ay0, ay1 = round(210 * sy), round(262 * sy)
     arrow = rgb[ay0:ay1, ax0:ax1].astype(np.int16)
@@ -62,7 +71,33 @@ def find_cache(image: Image.Image) -> CacheBearing | None:
     heading_length = math.hypot(heading_x, heading_y)
     if heading_length < 5:
         return None
-    heading_x, heading_y = heading_x / heading_length, heading_y / heading_length
-    forward = dx * heading_x + dy * heading_y
-    right = -dx * heading_y + dy * heading_x
-    return CacheBearing(distance, float(forward), float(right))
+    return heading_x / heading_length, heading_y / heading_length
+
+
+_Y, _X = np.mgrid[-31:32, -31:32]
+_NEAR = (15**2 < _X**2 + _Y**2) & (_X**2 + _Y**2 < 31**2)
+
+
+def bank_turn(image: Image.Image) -> float | None:
+    """Signed degrees to turn inland when Arathi's river is beside the player."""
+    rgb = np.asarray(image)
+    sx, sy = image.width / 1727, image.height / 1371
+    region = rgb[round(205 * sy):round(268 * sy), round(1568 * sx):round(1631 * sx)]
+    if not region.size:
+        return None
+    patch = cv2.resize(region, (63, 63), interpolation=cv2.INTER_NEAREST)
+    r, g, b = patch[:, :, :3].astype(np.int16).transpose(2, 0, 1)
+    # Arathi's river is a dark green strip. Ignore the arrow at the centre,
+    # small specks, and cases where the strip has no clear direction.
+    river = (_NEAR & (r >= 44) & (r <= 54) & (g >= 54) & (g <= 62)
+             & (b >= 17) & (b <= 32) & (g - r >= 5))
+    if np.count_nonzero(river) < 160:
+        return None
+    dx, dy = -float(_X[river].mean()), -float(_Y[river].mean())
+    if math.hypot(dx, dy) < 10:
+        return None
+    heading = _heading(rgb, sx, sy)
+    if heading is None:
+        return None
+    hx, hy = heading
+    return math.degrees(math.atan2(hx * dy - hy * dx, hx * dx + hy * dy))
