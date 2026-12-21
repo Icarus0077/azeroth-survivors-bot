@@ -37,6 +37,7 @@ class Observation:
     health: float | None
     timer: str | None
     boss_active: bool
+    priority_name: str | None = None
 
 
 CARD_CENTERS = (0.175, 0.39, 0.61, 0.825)
@@ -72,6 +73,13 @@ def boss_bar_visible(image: Image.Image) -> bool:
     row = rgb[round(height * 232 / 1371), round(width * 540 / 1727):round(width * 1190 / 1727)].astype(np.int16)
     red = (row[:, 0] > 110) & (row[:, 0] > row[:, 1] * 1.6) & (row[:, 0] > row[:, 2] * 1.5)
     return bool(red.sum() > width * 60 / 1727)
+
+
+def priority_foe_name(lines: tuple[TextLine, ...]) -> str | None:
+    """Read the name printed just above the elite or boss health bar."""
+    candidates = [line for line in lines if .35 < line.x < .65 and .142 < line.y < .165
+                  and re.search(r"[a-zA-Z]{3}", line.text)]
+    return max(candidates, key=lambda line: line.confidence).text.strip() if candidates else None
 
 
 class Vision:
@@ -131,8 +139,9 @@ class Vision:
             state = "playing"
         timer = next((line.text for line in lines if re.fullmatch(r"\d\d:\d\d", line.text.strip()) and line.y < 0.17), None)
         cards = self._cards(lines) if state in ("level_up", "treasure") else ()
+        active = boss_bar_visible(image) if state == "playing" else False
         return Observation(state, tuple(lines), cards, health_fraction(image) if state == "playing" else None,
-                           timer, boss_bar_visible(image) if state == "playing" else False)
+                           timer, active, priority_foe_name(tuple(lines)) if active else None)
 
     @staticmethod
     def _cards(lines: list[TextLine]) -> tuple[Card, ...]:

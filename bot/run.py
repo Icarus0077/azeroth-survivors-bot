@@ -13,6 +13,7 @@ import mss
 from bot.buildings import detect_building
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
+from bot.focus import FoeFocus
 from bot.minimap import bank_turn, find_cache, map_texture
 from bot.mouse import click_client
 from bot.movement import Movement
@@ -43,6 +44,7 @@ def main() -> None:
 
     vision = Vision()
     movement = Movement(hwnd)
+    foe_focus = FoeFocus()
     activate_game_window(hwnd)
     deadline = time.monotonic() + args.wait_focus
     while not game_is_foreground(hwnd) and time.monotonic() < deadline:
@@ -157,6 +159,15 @@ def main() -> None:
                     keyboard.release_all()
                     time.sleep(.1)
                     continue
+
+                previous_foe = foe_focus.name
+                focus_event = foe_focus.update(
+                    visible=observation.boss_active, name=observation.priority_name,
+                    messages=(line.text for line in observation.lines if line.x < .6 and line.y > .7),
+                    now=now)
+                if focus_event:
+                    log("foe_focus", event=focus_event, target=foe_focus.name or previous_foe,
+                        timer=observation.timer)
                 boundary_count = sum("CANNOT LEAVE THE BATTLEFIELD" in line.text.upper() and line.x < 0.25 and line.y > 0.7
                                      for line in observation.lines)
                 boundary = boundary_count >= 2
@@ -166,10 +177,11 @@ def main() -> None:
                 inland = None if building.inside else bank_turn(image)
                 terrain = map_texture(image) if water.surrounded or escaping else None
                 cache = None if (building.inside or building.turn_away or water.risk or escaping or inland is not None or
-                                 last_game_seconds >= 13 * 60 or observation.boss_active or
+                                 last_game_seconds >= 13 * 60 or foe_focus.active or
                                  (observation.health is not None and observation.health < 0.4)) else find_cache(image)
                 was_inside = movement.inside
-                movement_result = movement.step(keyboard, boundary, water, cache, building, inland, terrain)
+                movement_result = movement.step(keyboard, boundary, water, cache, building, inland, terrain,
+                                                focus_enemy=foe_focus.active)
                 if movement_result == "stop":
                     outcome = "stopped_f8"
                     break

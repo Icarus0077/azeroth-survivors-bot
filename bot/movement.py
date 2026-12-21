@@ -35,6 +35,8 @@ class Movement:
         self.retracing = False
         self.exit_scans = 0
         self.river = RiverEscape()
+        self.foe_active = False
+        self.foe_phase = 0
 
     def _wait(self, keyboard: GameKeyboard, seconds: float) -> str | None:
         deadline = time.monotonic() + seconds
@@ -82,7 +84,8 @@ class Movement:
 
     def step(self, keyboard: GameKeyboard, boundary_message: bool, water: WaterEstimate,
              cache: CacheBearing | None, building: BuildingEstimate = BuildingEstimate(),
-             inland: float | None = None, terrain: np.ndarray | None = None) -> str:
+             inland: float | None = None, terrain: np.ndarray | None = None,
+             focus_enemy: bool = False) -> str:
         if building.inside:
             if self.river.active:
                 self.river = RiverEscape()
@@ -163,6 +166,22 @@ class Movement:
             self.roam_phase = 1
             self.roam_phase_since = self.last_recovery
             return self._pulse(keyboard, "D", 1.05, "boundary_recovery")
+        if focus_enemy:
+            # Auto-cast spells favor elites and bosses. Orbit nearby instead
+            # of running after loot or walking straight out of spell range.
+            self.foe_active = True
+            self.cache_best_distance = float("inf")
+            self.roam_phase_since = time.monotonic()
+            phase = self.foe_phase
+            self.foe_phase = (phase + 1) % 3
+            if phase == 0:
+                return self._pulse(keyboard, "D", .28, "foe_orbit")
+            self.walked_forward = True
+            return self._pulse(keyboard, "W", .38, "foe_orbit")
+        if self.foe_active:
+            self.foe_active = False
+            self.foe_phase = 0
+            self.roam_phase_since = time.monotonic()
         if cache is not None and time.monotonic() > self.avoid_cache_until:
             now = time.monotonic()
             if cache.distance < self.cache_best_distance - 1.5 or cache.distance > self.cache_best_distance + 18:

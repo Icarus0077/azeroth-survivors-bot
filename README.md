@@ -40,6 +40,8 @@ De bot leest screenshots van het Brave-venster met OCR op 75% van de schermgroot
 
 Bij level-ups en schatten krijgen herkende Legendary-kaarten voorrang. Als de bot Healing Wave voor de laatste vrije spreukplek kan leren, kiest hij die boven gewone upgrades. Hij geeft extra gewicht aan `+1 targets`, ook op totems, kortere cooldowns, een groter aanvalsgebied en een langere duur van spreuken en totems. Hij telt ook expliciete bonussen voor schade, genezing, gezondheid en critical strike mee. Zo herkent hij `+18% damage` op Searing Totem en `+9% healing` op Healing Wave. Gewone beschrijvingen zoals `strikes 2 targets` tellen niet als extra doelwit. Bij upgrades telt het verschil tussen de oude en de nieuwe waarde. Zo levert een verandering van −15% naar −24% cooldowns 9 procentpunten winst op. De bot volgt rode kistmarkeringen op de minimap tot 13:00 speeltijd en schakelt daarna over op rondlopen om de laatste bazen te overleven.
 
+Bij een zichtbare levensbalk van een elite of baas houdt de bot die vijand in focus. Hij loopt in korte bogen om in de buurt te blijven en onderbreekt het zoeken naar kisten. Na een herkende killmelding gaat hij door naar de volgende elite of kist. Als de balk zonder killmelding verdwijnt, wacht hij zes seconden voordat hij verdergaat. Gebouwen en water ontwijken blijft voorgaan. Een elite zonder zichtbare balk kan hij nog niet gericht volgen.
+
 ### Gebouwen en water
 
 Water en gebouwen ontwijken gaat vóór kisten ophalen. Bij een kist achter de speler draait de bot eerst en bekijkt hij de route opnieuw. Bij de smederij in Arathi Basin zoekt hij naar een gevel met deurposten en balken. Hij draait naar de vrijere kant en negeert kistmarkeringen tijdelijk. Als de minimap zwart wordt met de spelerspijl nog zichtbaar, probeert hij de laatste stap terug te zetten. Blijft hij binnen, dan zoekt hij naar gras door een opening en draait hij naar die uitgang.
@@ -57,3 +59,5 @@ Arathi Basin is de eerste proefzone. Een eerdere run bereikte 16:06 en versloeg 
 De volgende poging eindigde na 04:02 door War Stomp. De bot koos tijdens die run onder meer +18% area voor Magma Totem en +15% duration voor Searing Totem. De Armory-controle vond geen upgrades. Er was geen bevestigde waterinloop in die poging, dus het zelfstandig verlaten van de rivier is alleen met opgeslagen beelden en tests gecontroleerd. De voorrang voor Healing Wave op de laatste vrije plek en het filter voor felle gevechtseffecten zijn na afloop toegevoegd.
 
 Een overwinning is nog niet aangetoond. De andere zones vragen afzonderlijke praktijktests. Heroic, de Windows-app en de achtergrondmodus zijn voor later.
+
+De nieuwe focus op één elite is gecontroleerd met opgeslagen beelden van Rumbling Exile en met tests. Het gedrag tijdens een nieuwe live run moet nog worden bevestigd.
