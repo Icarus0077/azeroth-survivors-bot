@@ -37,7 +37,7 @@ Als de bot na een resultaat de Armory niet kon bijwerken, kun je de uitrustingss
 
 De bot leest screenshots van het Brave-venster met OCR op 75% van de schermgrootte. Alle toets- en muisinvoer is aan vensterfocus gebonden. De bot zoekt een bestaand venster met `Azeroth Survivors` en `Brave` in de titel.
 
-Bij level-ups en schatten krijgen herkende Legendary-kaarten voorrang. De bot geeft extra gewicht aan kortere cooldowns en een groter aanvalsgebied. Hij weegt ook de Shaman-spreuk, gezondheid, schade en critical strike mee. Bij upgrades telt het verschil tussen de oude en de nieuwe waarde. Zo levert een verandering van −15% naar −24% cooldowns 9 procentpunten winst op. De bot volgt rode kistmarkeringen op de minimap tot 13:00 speeltijd en schakelt daarna over op rondlopen om de laatste bazen te overleven.
+Bij level-ups en schatten krijgen herkende Legendary-kaarten voorrang. De bot geeft extra gewicht aan kortere cooldowns, een groter aanvalsgebied en een langere duur van spreuken en totems. Hij herkent bijvoorbeeld `+30% duration` op Searing Totem. Hij weegt ook de Shaman-spreuk, gezondheid, schade en critical strike mee. Bij upgrades telt het verschil tussen de oude en de nieuwe waarde. Zo levert een verandering van −15% naar −24% cooldowns 9 procentpunten winst op. De bot volgt rode kistmarkeringen op de minimap tot 13:00 speeltijd en schakelt daarna over op rondlopen om de laatste bazen te overleven.
 
 ### Gebouwen en water
 

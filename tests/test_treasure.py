@@ -48,6 +48,10 @@ class TreasureTests(unittest.TestCase):
         self.assertEqual(self.pick("-20% cooldowns +30% area of effect", "+5% max health",
                                    rarities=("EPIC", "LEGENDARY")), 2)
 
+    def test_duration_counts_only_the_increase_on_worn_items(self):
+        self.assertEqual(self.pick("+ 30% spell duration", "+18% damage"), 1)
+        self.assertEqual(self.pick("+28% » +30% totem duration", "-12% cooldowns"), 2)
+
 
 class LevelUpTests(unittest.TestCase):
     cards = (Card(1, "Magma Totem", "COMMON", False, .28, .54),
@@ -64,3 +68,11 @@ class LevelUpTests(unittest.TestCase):
 
     def test_prefers_faster_lightning_bolt(self):
         self.assertEqual(self.pick("+12% area", "-13% cooldown"), "Lightning Bolt")
+
+    def test_totem_duration_is_an_upgrade_but_base_duration_is_not(self):
+        self.assertEqual(self.pick("+ 22% duration", "-5% cooldown"), "Magma Totem")
+        self.assertEqual(self.pick("Lasts for 21 sec.", "-5% cooldown"), "Lightning Bolt")
+        self.assertEqual(self.pick("-15% duration", "-5% cooldown"), "Lightning Bolt")
+
+    def test_duration_and_cooldown_stack_on_one_card(self):
+        self.assertEqual(self.pick("+15% duration -7% cooldown", "-10% cooldown"), "Magma Totem")

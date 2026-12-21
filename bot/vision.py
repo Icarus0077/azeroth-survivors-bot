@@ -171,7 +171,8 @@ def _changes(column: str) -> list[tuple[float, str]]:
             for before, amount, effect in _STAT.findall(column)]
 
 
-def _cooldown_area_score(changes: list[tuple[float, str]]) -> float:
+def _spell_bonus_score(changes: list[tuple[float, str]]) -> float:
+    """Score only explicit bonuses, not a spell's base duration or cast time."""
     points = 0.0
     for change, effect in changes:
         if effect.startswith("cooldown reduction"):
@@ -180,12 +181,14 @@ def _cooldown_area_score(changes: list[tuple[float, str]]) -> float:
             points += min(45, max(-45, -change * 3.1))
         elif re.match(r"area\b", effect):
             points += min(45, max(-45, change * 1.4))
+        elif re.match(r"(?:(?:spell|totem|effect|buff)s?\s+)?duration\b", effect):
+            points += min(45, max(-45, change * 1.25))
     return points
 
 
 def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None,
                 lines: tuple[TextLine, ...] = ()) -> Card:
-    """Prefer shorter cooldowns and larger areas alongside Shaman spell priorities."""
+    """Favor shorter cooldowns, wider areas and longer-lasting spells and totems."""
     priorities = {
         "healing wave": 24,
         "earth shock": 23,
@@ -199,7 +202,7 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     def score(card: Card) -> float:
         name = canonical_spell(card.name)
         points = priorities.get(name, 5) + rarity_points.get(card.rarity, 0)
-        points += _cooldown_area_score(_changes(_card_text(card, lines)))
+        points += _spell_bonus_score(_changes(_card_text(card, lines)))
         if name == "healing wave" and known_spells is not None and name not in known_spells:
             points += 8
         if name == "healing wave" and health is not None and health < 0.7:
@@ -215,13 +218,13 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
 
 
 def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...]) -> Card:
-    """Favor Legendary loot, cooldowns, area, health, damage and critical strike."""
+    """Favor Legendary loot, spell bonuses, health, damage and critical strike."""
     rarity_points = {"UNKNOWN": 0, "COMMON": 1, "UNCOMMON": 4, "RARE": 8, "EPIC": 13, "LEGENDARY": 20}
 
     def score(card: Card) -> float:
         column = _card_text(card, lines)
         changes = _changes(column)
-        points = rarity_points.get(card.rarity, 0) + _cooldown_area_score(changes)
+        points = rarity_points.get(card.rarity, 0) + _spell_bonus_score(changes)
         found: set[str] = set()
         for change, effect in changes:
             value = min(100.0, max(0.0, change))
