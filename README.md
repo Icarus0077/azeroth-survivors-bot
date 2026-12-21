@@ -45,6 +45,8 @@ Water en gebouwen ontwijken gaat vóór kisten ophalen. Bij een kist achter de s
 
 Voor de rivier kijkt de bot naar de kleur van het water voor de speler en rond de voeten. Op de minimap let hij op een groenige strook vlak bij de spelerspijl. Op die manier kan hij ook bij slecht zicht al landinwaarts draaien. Bij een plotselinge waterwaarschuwing na een stap vooruit probeert hij die stap terug te zetten.
 
+Staat de Shaman al in het water, dan onderbreekt de bot het zoeken naar kisten. Hij richt zich op de oever en loopt in korte stappen naar het land. Na iedere stap vergelijkt hij het terrein op de minimap. Als het terrein twee stappen lang niet verschuift, probeert hij schuin langs de rotsen uit het water te komen. De bot zoekt pas weer kisten na meerdere droge beelden en een wachttijd van twintig seconden. Bij een onleesbare minimap gebruikt hij de zichtbare omgeving. In `events.jsonl` staan de pogingen onder `river_escape` en een herkende terugkeer op het droge onder `river_exit`.
+
 De herkenning is afgestemd op het zichtbare spelvenster in Arathi Basin. Een andere schermindeling, gevechtseffecten, andere gevels of een uitgang zonder zichtbaar gras kunnen de herkenning verstoren. Met `.venv\Scripts\python.exe -m unittest discover -s tests` kun je de tests uitvoeren zonder het spel te bedienen.
 
 ### Teststatus

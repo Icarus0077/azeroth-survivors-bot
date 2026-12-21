@@ -13,7 +13,7 @@ import mss
 from bot.buildings import detect_building
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
-from bot.minimap import bank_turn, find_cache
+from bot.minimap import bank_turn, find_cache, map_texture
 from bot.mouse import click_client
 from bot.movement import Movement
 from bot.terrain import detect_water
@@ -161,18 +161,27 @@ def main() -> None:
                                      for line in observation.lines)
                 boundary = boundary_count >= 2
                 water = detect_water(image)
-                building = detect_building(image)
-                inland = bank_turn(image) if not (building.inside or building.turn_away or water.risk) else None
-                cache = None if (building.inside or building.turn_away or water.risk or inland is not None or
+                escaping = movement.river.active
+                building = detect_building(image, in_river=water.surrounded or escaping)
+                inland = None if building.inside else bank_turn(image)
+                terrain = map_texture(image) if water.surrounded or escaping else None
+                cache = None if (building.inside or building.turn_away or water.risk or escaping or inland is not None or
                                  last_game_seconds >= 13 * 60 or observation.boss_active or
                                  (observation.health is not None and observation.health < 0.4)) else find_cache(image)
                 was_inside = movement.inside
-                movement_result = movement.step(keyboard, boundary, water, cache, building, inland)
+                movement_result = movement.step(keyboard, boundary, water, cache, building, inland, terrain)
                 if movement_result == "stop":
                     outcome = "stopped_f8"
                     break
                 if was_inside and not building.inside:
                     log("building_left", timer=observation.timer)
+                if movement.river.active:
+                    log("river_escape", timer=observation.timer, action=movement_result,
+                        turn=None if inland is None else round(inland),
+                        map_distance=movement.river.distance, detour=movement.river.detour,
+                        dry_frames=movement.river.dry_frames)
+                elif escaping and not building.inside:
+                    log("river_exit", timer=observation.timer)
                 if movement_result.startswith("building_"):
                     log(movement_result, timer=observation.timer, inside=building.inside,
                         turn=building.turn_away,

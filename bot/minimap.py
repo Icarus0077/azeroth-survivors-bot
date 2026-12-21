@@ -101,3 +101,36 @@ def bank_turn(image: Image.Image) -> float | None:
         return None
     hx, hy = heading
     return math.degrees(math.atan2(hx * dy - hy * dx, hx * dx + hy * dy))
+
+
+_MY, _MX = np.mgrid[-70:71, -70:71]
+_TERRAIN = (24**2 < _MX**2 + _MY**2) & (_MX**2 + _MY**2 < 70**2)
+
+
+def map_texture(image: Image.Image) -> np.ndarray | None:
+    """Keep the north-up terrain in a small image for comparing consecutive steps."""
+    sx, sy = image.width / 1727, image.height / 1371
+    bounds = (round(1519 * sx), round(156 * sy), round(1680 * sx), round(317 * sy))
+    # The blue channel separates grass, rock and river on this minimap.
+    blue = np.asarray(image.crop(bounds).resize((161, 161)).getchannel("B"))
+    if np.count_nonzero(blue > 3) < 4000:
+        return None
+    return np.clip(blue, 2, 60)
+
+
+def map_displacement(before: np.ndarray | None, after: np.ndarray | None) -> float | None:
+    """Return travel in map pixels, ignoring the rotating arrow and the HUD rim."""
+    if before is None or after is None:
+        return None
+    core = before[10:-10, 10:-10]
+    mask = (_TERRAIN & (core > 3) & (core < 59)).astype(np.uint8)
+    count = int(mask.sum())
+    if count < 4000 or np.std(core[mask != 0]) < 3:
+        return None
+    scores = cv2.matchTemplate(after, core, cv2.TM_SQDIFF, mask=mask)
+    error, _, (x, y), _ = cv2.minMaxLoc(scores)
+    # A menu or new icon can obscure the texture. Do not treat a poor match
+    # as evidence of movement or of standing still.
+    if not math.isfinite(error) or error / count > 8**2:
+        return None
+    return math.hypot(x - 10, y - 10)

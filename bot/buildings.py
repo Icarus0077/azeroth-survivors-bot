@@ -47,7 +47,7 @@ def _exit_x(frame: np.ndarray) -> float | None:
     return float((centers[best, 0] + 10) / frame.shape[1])
 
 
-def detect_building(image: Image.Image) -> BuildingEstimate:
+def detect_building(image: Image.Image, *, in_river: bool = False) -> BuildingEstimate:
     frame = cv2.resize(np.asarray(image), (864, 686), interpolation=cv2.INTER_AREA)
     if _indoors(frame):
         return BuildingEstimate(inside=True, exit_x=_exit_x(frame))
@@ -67,6 +67,11 @@ def detect_building(image: Image.Image) -> BuildingEstimate:
     posts = (dy >= 47) & (dx < .31 * dy)
     beams = (dx >= 60) & (dy < .55 * dx)
     if not np.any(posts) or (np.count_nonzero(beams) < 2 and np.count_nonzero(posts) < 3):
+        return BuildingEstimate()
+    # Rock faces beside the river form vertical edges too. During a river
+    # escape require a post and two fairly level beams before turning away.
+    if in_river and (not np.any(posts & (dx < .15 * dy))
+                     or np.count_nonzero(beams & (dy < .23 * dx)) < 2):
         return BuildingEstimate()
     # Turn toward the side with less wall. Recheck before walking forward.
     direction = "A" if wall[:230, :200].mean() < wall[:230, -200:].mean() else "D"

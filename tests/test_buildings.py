@@ -136,7 +136,7 @@ class BuildingMovementTests(unittest.TestCase):
     def test_only_try_clear_bank_when_already_in_water(self):
         with patch.object(self.controller, "_wait", return_value=None):
             self.water = WaterEstimate(True, .8, .8, .3, .7, surrounded=True)
-            self.check_step(BuildingEstimate(), "water_avoidance", "D")
+            self.check_step(BuildingEstimate(), "shore_scan", "D")
             self.water = WaterEstimate(True, .3, .1, .1, .05, surrounded=True)
-            self.check_step(BuildingEstimate(turn_away="A"), "water_avoidance", "D")
+            self.check_step(BuildingEstimate(turn_away="A"), "building_avoidance", "A")
             self.check_step(BuildingEstimate(), "shore_climb", "W")

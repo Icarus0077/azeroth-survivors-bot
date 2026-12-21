@@ -5,9 +5,12 @@ from __future__ import annotations
 import math
 import time
 
+import numpy as np
+
 from bot.buildings import BuildingEstimate
 from bot.keyboard import GameKeyboard, VK
 from bot.minimap import CacheBearing
+from bot.river import RiverEscape
 from bot.terrain import WaterEstimate
 from bot.window import game_is_foreground
 
@@ -31,6 +34,7 @@ class Movement:
         self.inside = False
         self.retracing = False
         self.exit_scans = 0
+        self.river = RiverEscape()
 
     def _wait(self, keyboard: GameKeyboard, seconds: float) -> str | None:
         deadline = time.monotonic() + seconds
@@ -78,8 +82,10 @@ class Movement:
 
     def step(self, keyboard: GameKeyboard, boundary_message: bool, water: WaterEstimate,
              cache: CacheBearing | None, building: BuildingEstimate = BuildingEstimate(),
-             inland: float | None = None) -> str:
+             inland: float | None = None, terrain: np.ndarray | None = None) -> str:
         if building.inside:
+            if self.river.active:
+                self.river = RiverEscape()
             return self._leave_building(keyboard, building)
         walked_forward = self.walked_forward
         self.walked_forward = False
@@ -91,6 +97,17 @@ class Movement:
             self.roam_phase_since = time.monotonic()
             self.avoid_cache_until = max(self.avoid_cache_until, self.roam_phase_since + 12)
             self.roam_phase = 0
+        if water.surrounded or self.river.active:
+            self.shore_direction = None
+            self.shore_turn_needed = False
+            self.cache_best_distance = float("inf")
+            self.roam_phase_since = time.monotonic()
+            self.avoid_cache_until = self.roam_phase_since + 20
+            action = self.river.plan(water, inland, terrain, turn_away, walked_forward)
+            if action is not None:
+                self.walked_forward = action.key == "W"
+                return self._pulse(keyboard, *action)
+            self.river = RiverEscape()
         if turn_away and not water.risk:
             self.shore_direction = None
             self.shore_turn_needed = False
@@ -110,7 +127,7 @@ class Movement:
                 self.water_attempts = 0
                 if walked_forward:
                     self.shore_turn_needed = True
-                    return self._pulse(keyboard, "S", .9 if water.surrounded else .5, "water_retrace")
+                    return self._pulse(keyboard, "S", .5, "water_retrace")
             elif water.underfoot < self.best_underfoot - .08:
                 self.best_underfoot = water.underfoot
                 self.water_attempts = 0
@@ -119,14 +136,7 @@ class Movement:
                 if self.water_attempts >= 3:
                     self.shore_direction = "D" if self.shore_direction == "A" else "A"
                     self.water_attempts = 0
-            # If already in the river, turning alone cannot reach land. Try a
-            # short step only when both sections ahead look clear of water.
-            if (water.surrounded and water.ahead < .25 and water.underfoot < .25
-                    and not turn_away and not walked_forward):
-                self.walked_forward = True
-                return self._pulse(keyboard, "W", .45, "shore_climb")
-            return self._pulse(keyboard, self.shore_direction, .42 if water.surrounded else .9,
-                               "water_avoidance")
+            return self._pulse(keyboard, self.shore_direction, .9, "water_avoidance")
         # A tree or a spell can hide the water from the camera. Steer away
         # from a nearby river before considering a cache or the roam timer.
         if inland is not None and not boundary_message:
