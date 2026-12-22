@@ -1,4 +1,4 @@
-"""Detect forward movement blocked by fences or other solid scenery."""
+"""Detect forward movement blocked by trees, rocks or other solid scenery."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class ObstacleTracker:
             return False
         self.turn_frames = 0
         self.stalled_frames += 1
-        if self.stalled_frames < (2 if recovering else 3):
+        if self.stalled_frames < 2:
             return False
         self.stalled_frames = 0
         return True

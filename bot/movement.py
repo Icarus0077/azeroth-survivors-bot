@@ -32,6 +32,7 @@ class Movement:
         self.obstacle_retries = 0
         self.obstacle_turn = "D"
         self.obstacle_steps = 0
+        self.obstacle_last_at = float("-inf")
         self.shore_direction: str | None = None
         self.shore_escape_until = float("-inf")
         self.shore_turn_needed = False
@@ -136,7 +137,7 @@ class Movement:
                 or self.shore_direction is not None or orange.risk):
             self.obstacle_pending = False
             self.obstacle_phase = 0
-        elif obstacle_stall and self.obstacle_phase in (0, 3):
+        elif obstacle_stall and self.obstacle_phase in (0, 3, 5):
             self.obstacle_pending = True
         if (boundary_message and self.boundary_phase in (0, 4) and not
                 (building.inside or building.turn_away or water.risk or water.surrounded
@@ -312,21 +313,29 @@ class Movement:
             self.boundary_phase = 0
             self.avoid_cache_until = max(self.avoid_cache_until, now + 20)
             self.roam_phase_since = now
-        if self.obstacle_pending and self.obstacle_phase in (0, 3):
-            blocked_again = self.obstacle_phase == 3
+        if self.obstacle_pending and self.obstacle_phase in (0, 3, 5):
+            blocked_again = (self.obstacle_phase in (3, 5)
+                             or now - self.obstacle_last_at < 12)
             self.obstacle_pending = False
             self.obstacle_attempts += 1
             if blocked_again:
                 self.obstacle_retries += 1
-                if self.obstacle_retries >= 3:
+                if self.obstacle_retries >= 4:
                     self.obstacle_turn = "A" if self.obstacle_turn == "D" else "D"
                     self.obstacle_retries = 0
             else:
                 self.obstacle_retries = 0
                 self.obstacle_routes += 1
-                self.obstacle_turn = "D" if self.obstacle_routes % 2 else "A"
-            self.obstacle_steps = 5
+                if cache is not None and abs(cache.right) > 5:
+                    self.obstacle_turn = "D" if cache.right > 0 else "A"
+                else:
+                    self.obstacle_turn = "D" if self.obstacle_routes % 2 else "A"
+            # A tree needs a short flank; a broad rock face needs a longer
+            # one. Keep to the same side while lengthening the route, then
+            # try the opposite side if that route is still blocked.
+            self.obstacle_steps = 2 + 2 * self.obstacle_retries
             self.obstacle_phase = 1
+            self.obstacle_last_at = now
             self.avoid_cache_until = max(self.avoid_cache_until, now + 10)
             self.cache_best_distance = float("inf")
         if self.obstacle_phase == 1:
@@ -334,14 +343,24 @@ class Movement:
             return self._pulse(keyboard, "S", .7, "obstacle_backtrack")
         if self.obstacle_phase == 2:
             self.obstacle_phase = 3
-            return self._pulse(keyboard, self.obstacle_turn, .6, "obstacle_turn")
+            return self._pulse(keyboard, self.obstacle_turn, .32, "obstacle_turn")
         if self.obstacle_phase == 3:
             if self.obstacle_steps:
                 self.obstacle_steps -= 1
                 self.walked_forward = True
-                return self._moving_pulse(keyboard, None, .55, "obstacle_detour")
+                return self._moving_pulse(keyboard, None, .45, "obstacle_detour")
+            self.obstacle_phase = 4
+        if self.obstacle_phase == 4:
+            self.obstacle_phase = 5
+            self.obstacle_steps = 2
+            opposite = "A" if self.obstacle_turn == "D" else "D"
+            return self._pulse(keyboard, opposite, .32, "obstacle_realign")
+        if self.obstacle_phase == 5:
+            if self.obstacle_steps:
+                self.obstacle_steps -= 1
+                self.walked_forward = True
+                return self._moving_pulse(keyboard, None, .45, "obstacle_probe")
             self.obstacle_phase = 0
-            self.avoid_cache_until = max(self.avoid_cache_until, now + 10)
             self.roam_phase_since = now
         if health is not None and health >= .55:
             self.retreating = False

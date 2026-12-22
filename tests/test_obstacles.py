@@ -11,10 +11,9 @@ from bot.terrain import WaterEstimate
 
 
 class ObstacleTrackerTests(unittest.TestCase):
-    def test_only_three_stationary_forward_steps_signal_a_block(self):
+    def test_two_stationary_forward_steps_signal_a_block(self):
         tracker = ObstacleTracker()
         self.assertFalse(tracker.update(None, True, True))
-        self.assertFalse(tracker.update(0, True, True))
         self.assertFalse(tracker.update(0, True, True))
         self.assertTrue(tracker.update(0, True, True))
         self.assertFalse(tracker.update(0, True, True))
@@ -30,8 +29,6 @@ class ObstacleTrackerTests(unittest.TestCase):
 
     def test_brief_turns_between_blocked_forward_steps_still_trigger(self):
         tracker = ObstacleTracker()
-        self.assertFalse(tracker.update(0, True, True))
-        self.assertFalse(tracker.update(0, False, True))
         self.assertFalse(tracker.update(0, True, True))
         self.assertFalse(tracker.update(0, False, True))
         self.assertTrue(tracker.update(0, True, True))
@@ -73,7 +70,7 @@ class RecoveryMovementTests(unittest.TestCase):
         self.dry = WaterEstimate(False, 0, 0, 0, 0)
         self.cache = CacheBearing(30, 30, 0)
 
-    def test_blocked_fence_detours_then_resumes_a_cache(self):
+    def test_tree_detour_realigns_and_resumes_a_cache(self):
         with patch.object(self.movement, "_wait", return_value=None):
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
                                                 obstacle_stall=True), "obstacle_backtrack")
@@ -82,46 +79,77 @@ class RecoveryMovementTests(unittest.TestCase):
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache),
                              "obstacle_turn")
             self.keyboard.hold.assert_called_with(VK["D"])
-            self.movement._wait.assert_called_with(self.keyboard, .6)
-            for _ in range(5):
+            self.movement._wait.assert_called_with(self.keyboard, .32)
+            for _ in range(2):
                 self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache),
                                  "obstacle_detour")
                 self.keyboard.hold.assert_called_with(VK["W"])
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache),
+                             "obstacle_realign")
+            self.keyboard.hold.assert_called_with(VK["A"])
+            for _ in range(2):
+                self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache),
+                                 "obstacle_probe")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache),
                              "move")
             self.movement.avoid_cache_until = float("-inf")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache),
                              "cache_seek")
 
-    def test_blocked_again_during_detour_continues_around_same_side(self):
+    def test_rock_face_lengthens_flank_on_the_same_side(self):
         with patch.object(self.movement, "_wait", return_value=None):
             self.movement.step(self.keyboard, False, self.dry, None, obstacle_stall=True)
             self.movement.step(self.keyboard, False, self.dry, None)
-            self.movement.step(self.keyboard, False, self.dry, None)
+            for _ in range(2):
+                self.movement.step(self.keyboard, False, self.dry, None)
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
                                                 obstacle_stall=True), "obstacle_backtrack")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
                              "obstacle_turn")
             self.keyboard.hold.assert_called_with(VK["D"])
-            for _ in range(6):
-                self.movement.step(self.keyboard, False, self.dry, None)
-            self.movement.step(self.keyboard, False, self.dry, None,
-                               obstacle_stall=True)
-            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
-                             "obstacle_turn")
-            self.keyboard.hold.assert_called_with(VK["A"])
+            self.assertEqual(self.movement.obstacle_steps, 4)
 
-    def test_repeated_fence_block_reverses_the_detour_side(self):
+    def test_blocked_forward_probe_starts_a_longer_flank(self):
         with patch.object(self.movement, "_wait", return_value=None):
             self.movement.step(self.keyboard, False, self.dry, None, obstacle_stall=True)
             self.movement.step(self.keyboard, False, self.dry, None)
-            for attempt in range(3):
+            for _ in range(2):
                 self.movement.step(self.keyboard, False, self.dry, None)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
+                             "obstacle_realign")
+            for _ in range(2):
+                self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
+                                 "obstacle_probe")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                obstacle_stall=True), "obstacle_backtrack")
+            self.assertEqual(self.movement.obstacle_steps, 4)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
+                             "obstacle_turn")
+            self.keyboard.hold.assert_called_with(VK["D"])
+
+    def test_repeated_rock_block_reverses_the_detour_side(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.movement.step(self.keyboard, False, self.dry, None, obstacle_stall=True)
+            self.movement.step(self.keyboard, False, self.dry, None)
+            for attempt in range(4):
+                for _ in range(self.movement.obstacle_steps):
+                    self.movement.step(self.keyboard, False, self.dry, None)
                 self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
                                                     obstacle_stall=True), "obstacle_backtrack")
                 self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
                                  "obstacle_turn")
-                self.keyboard.hold.assert_called_with(VK["A" if attempt == 2 else "D"])
+                self.keyboard.hold.assert_called_with(VK["A" if attempt == 3 else "D"])
+                self.assertEqual(self.movement.obstacle_steps,
+                                 2 if attempt == 3 else 4 + 2 * attempt)
+
+    def test_first_detour_uses_cache_side(self):
+        left_cache = CacheBearing(30, 20, -20)
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, left_cache,
+                                                obstacle_stall=True), "obstacle_backtrack")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, left_cache),
+                             "obstacle_turn")
+            self.keyboard.hold.assert_called_with(VK["A"])
 
     def test_water_interrupts_fence_detour_and_keeps_cache_waiting(self):
         water = WaterEstimate(True, .8, .9, .2, .4)
