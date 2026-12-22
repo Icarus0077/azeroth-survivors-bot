@@ -67,3 +67,27 @@ class RiverEscapeTests(unittest.TestCase):
     def test_missing_bearing_does_not_cause_endless_turns(self):
         actions = [self.plan(None).key for _ in range(4)]
         self.assertEqual(actions[-1], "W")
+
+    def test_dry_ground_with_river_on_map_exits_after_progress(self):
+        self.assertEqual(self.plan().key, "W")
+        self.plan(60, 2, self.dry)
+        self.plan(60, 2, self.dry)
+        self.assertIsNone(self.plan(60, 2, self.dry))
+        self.assertFalse(self.escape.active)
+
+    def test_oscillating_bank_bearing_probes_visible_dry_ground(self):
+        self.escape.detour = 4
+        first = self.plan(28, water=self.dry)
+        second = self.plan(130, water=self.dry)
+        third = self.plan(28, water=self.dry)
+        self.assertEqual((first.key, second.key), ("A", "D"))
+        self.assertLess(first.seconds, .25)
+        self.assertLess(second.seconds, .25)
+        self.assertEqual((third.key, third.name), ("W", "shore_probe"))
+
+    def test_uncertain_ground_does_not_get_a_forward_probe(self):
+        self.escape.detour = 4
+        uncertain = WaterEstimate(False, .2, .1, .2, .7)
+        actions = [self.plan(angle, water=uncertain)
+                   for angle in (28, 130, 28)]
+        self.assertEqual([action.key for action in actions], ["A", "D", "A"])

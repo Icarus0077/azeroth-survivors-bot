@@ -194,7 +194,7 @@ class Movement:
         if self.shore_turn_needed and self.shore_direction:
             # Do not advance back towards the river after a successful retreat.
             self.shore_turn_needed = False
-            return self._pulse(keyboard, self.shore_direction, .9, "water_avoidance")
+            return self._pulse(keyboard, self.shore_direction, .45, "water_avoidance")
         if water.risk:
             self.boundary_pending = False
             self.boundary_phase = 0
@@ -218,7 +218,7 @@ class Movement:
                 if self.water_attempts >= 3:
                     self.shore_direction = "D" if self.shore_direction == "A" else "A"
                     self.water_attempts = 0
-            return self._pulse(keyboard, self.shore_direction, .9, "water_avoidance")
+            return self._pulse(keyboard, self.shore_direction, .45, "water_avoidance")
         # A tree or a spell can hide the water from the camera. Steer away
         # from a nearby river before considering a cache or the roam timer.
         if inland is not None:
@@ -230,7 +230,8 @@ class Movement:
             self.avoid_cache_until = max(self.avoid_cache_until, self.roam_phase_since + 8)
             if abs(inland) > 35:
                 side = "D" if inland > 0 else "A"
-                return self._pulse(keyboard, side, min(.7, abs(inland) / 140), "bank_turn")
+                return self._pulse(keyboard, side,
+                                   min(.4, max(.1, abs(inland) / 300)), "bank_turn")
         if self.shore_direction is not None and time.monotonic() < self.shore_escape_until:
             self.boundary_pending = False
             self.boundary_phase = 0

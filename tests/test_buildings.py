@@ -87,6 +87,7 @@ class BuildingMovementTests(unittest.TestCase):
             result = self.controller.step(self.keyboard, False, self.water, self.cache, inland=-66)
             self.assertEqual(result, "bank_turn")
             self.keyboard.hold.assert_called_once_with(VK["A"])
+            self.assertLess(self.controller._wait.call_args.args[1], .3)
             self.check_step(BuildingEstimate(turn_away="D"), "building_avoidance", "D")
 
     def test_retrace_and_turn_away_after_crossing_threshold(self):
@@ -123,6 +124,7 @@ class BuildingMovementTests(unittest.TestCase):
         with patch.object(self.controller, "_wait", return_value=None):
             self.water = WaterEstimate(True, .1, .95, .9, .4)
             self.check_step(BuildingEstimate(), "water_avoidance", "A")
+            self.assertLessEqual(self.controller._wait.call_args.args[1], .45)
             self.water = WaterEstimate(False, .2, .37, .1, .07)
             self.check_step(BuildingEstimate(), "shore_scan", "A")
             self.water = WaterEstimate(False, .1, .01, .1, .05)

@@ -34,6 +34,7 @@ class RiverEscape:
         self.after_retrace: str | None = None
         self.checked_step = False
         self.untracked_steps = 0
+        self.align_turns = 0
 
     def _measure_walk(self, terrain: np.ndarray | None) -> None:
         self.distance = map_displacement(self.before_walk, terrain)
@@ -76,7 +77,8 @@ class RiverEscape:
         self.after_retrace = None
         # A spell can hide the water for one frame. Keep the route until
         # several dry observations agree and the player has left the bank.
-        if water.risk or inland is not None:
+        dry_land_ahead = (not water.risk and water.ahead < .3 and water.underfoot < .28)
+        if water.risk or (inland is not None and not dry_land_ahead):
             self.dry_frames = 0
         else:
             self.dry_frames += 1
@@ -87,25 +89,39 @@ class RiverEscape:
         if turn_away:
             self.detour = 1 if turn_away == "D" else 2
             self.detour_steps = 0
+            self.align_turns = 0
             return RiverAction(turn_away, .4, "building_avoidance")
 
         if inland is not None:
             angle = (inland + self.ANGLES[self.detour] + 180) % 360 - 180
             if abs(angle) > (12 if abs(self.ANGLES[self.detour]) > 65 else 25):
-                return RiverAction("D" if angle > 0 else "A", min(.75, abs(angle) / 140),
+                self.align_turns += 1
+                if self.align_turns >= 3 and dry_land_ahead:
+                    # Near a rock the heading can jump between two values.
+                    # Probe the visibly dry path instead of turning forever.
+                    self.align_turns = 0
+                    self.before_walk = terrain
+                    self.checked_step = True
+                    return RiverAction("W", .35, "shore_probe")
+                return RiverAction("D" if angle > 0 else "A", min(.4, max(.1, abs(angle) / 300)),
                                    "river_detour" if self.detour else "river_align")
         elif retrace_turn:
-            return RiverAction(retrace_turn, .95, "water_avoidance")
+            self.align_turns = 0
+            return RiverAction(retrace_turn, .45, "water_avoidance")
         elif previous_detour != self.detour:
+            self.align_turns = 0
             angle = self.ANGLES[self.detour] - self.ANGLES[previous_detour]
-            return RiverAction("D" if angle > 0 else "A", min(.85, abs(angle) / 140), "river_detour")
+            return RiverAction("D" if angle > 0 else "A",
+                               min(.4, max(.1, abs(angle) / 300)), "river_detour")
         elif water.risk and (water.ahead > .32 or water.underfoot > .3) and self.scans < 3:
             # The arrow can be obscured. Search briefly for a clearer bank,
             # then take a short step instead of turning indefinitely.
+            self.align_turns = 0
             self.scans += 1
             return RiverAction("A" if water.left <= water.right else "D", .34, "shore_scan")
 
         self.scans = 0
+        self.align_turns = 0
         self.before_walk = terrain
         self.checked_step = True
         return RiverAction("W", .65 if inland is not None else .4,
