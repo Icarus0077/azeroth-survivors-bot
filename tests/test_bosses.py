@@ -60,6 +60,27 @@ class BossRouteTests(unittest.TestCase):
         events = route.update(lines=(), seconds=420, bar_visible=True, bar_name="Nimar the Slayer")
         self.assertEqual([event.kind for event in events], ["due", "engaged"])
 
+    def test_old_chat_cannot_skip_a_boss_before_engagement(self):
+        route = BossRoute(zone="Arathi Basin")
+        old_chat = line("Kovork is defeated!", .1, .86)
+        events = route.update(lines=(old_chat,), seconds=240,
+                              bar_visible=False, bar_name=None)
+        self.assertEqual([(event.kind, event.boss) for event in events],
+                         [("due", "Kovork")])
+        self.assertEqual(route.target, "Kovork")
+        self.assertTrue(route.due)
+
+    def test_centre_defeat_is_processed_before_another_boss_nameplate(self):
+        route = BossRoute(zone="Arathi Basin")
+        route.update(lines=(line("Kovork is defeated!"),), seconds=255,
+                     bar_visible=False, bar_name=None)
+        events = route.update(lines=(line("Nimar the Slayer is defeated!"),),
+                              seconds=435, bar_visible=True, bar_name="Kovork")
+        self.assertEqual([(event.kind, event.boss) for event in events],
+                         [("defeated", "Nimar the Slayer")])
+        self.assertEqual(route.current, "Marez Cowl")
+        self.assertIsNone(route.repeat_index)
+
     def test_reads_crowded_centre_notice_from_recorded_nimar_frame(self):
         route = BossRoute(zone="Arathi Basin", next_index=1)
         route.update(lines=(), seconds=420, bar_visible=True, bar_name="Nimar the Slayer")
@@ -130,6 +151,37 @@ class BossRouteTests(unittest.TestCase):
         self.assertEqual(route.current, "Marez Cowl")
         self.assertEqual(route.next_index, 2)
         self.assertFalse(route.due)
+
+    def test_engaged_boss_stays_target_before_a_return_in_every_zone(self):
+        for zone, schedule in ZONE_BOSSES.items():
+            with self.subTest(zone=zone):
+                route = BossRoute(zone=zone)
+                first_minute, first = schedule[0]
+                second_minute, second = schedule[1]
+                route.update(lines=(), seconds=first_minute * 60,
+                             bar_visible=True, bar_name=first)
+                route.update(lines=(line(f"{first} is defeated!"),),
+                             seconds=first_minute * 60 + 10,
+                             bar_visible=False, bar_name=None)
+                route.update(lines=(), seconds=second_minute * 60,
+                             bar_visible=True, bar_name=second)
+                events = route.update(lines=(), seconds=second_minute * 60 + 25,
+                                      bar_visible=True, bar_name=first)
+                self.assertEqual(events, ())
+                self.assertEqual(route.target, second)
+                self.assertTrue(route.due)
+                self.assertFalse(route.visible(True, first))
+                self.assertTrue(route.visible(True, second))
+                events = route.update(lines=(line(f"{second} is defeated!"),),
+                                      seconds=second_minute * 60 + 30,
+                                      bar_visible=True, bar_name=first)
+                self.assertEqual([(event.kind, event.boss) for event in events],
+                                 [("defeated", second)])
+                self.assertEqual(route.next_index, 2)
+                events = route.update(lines=(), seconds=second_minute * 60 + 31,
+                                      bar_visible=True, bar_name=first)
+                self.assertEqual([(event.kind, event.boss) for event in events],
+                                 [("returned", first)])
 
 
 class BossMovementTests(unittest.TestCase):

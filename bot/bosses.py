@@ -153,9 +153,21 @@ class BossRoute:
         if self.zone is None:
             return tuple(events)
 
-        # A previously defeated regular boss may return later in the run.
-        # Require a fresh living nameplate, not the old defeat text in chat.
-        if self.repeat_index is None and bar_visible and bar_name:
+        current = self.current
+        current_spawn = (ZONE_BOSSES[self.zone][self.next_index][0] * 60
+                         if current else None)
+        current_centre_defeat = bool(
+            current and current_spawn is not None and self.seconds >= current_spawn - 20
+            and any(.2 < line.y < .6 and _defeat_notice(current, line.text)
+                    for line in lines))
+
+        # Finish an engaged boss before switching to one that has returned.
+        # A different nameplate can briefly replace the current one while the
+        # current boss is still alive. Keep searching for the locked target.
+        # A return can take priority before the next scheduled boss is engaged.
+        if (self.repeat_index is None and not current_centre_defeat
+                and not (self.due and self.seen)
+                and bar_visible and bar_name):
             for index in range(min(self.next_index, 4)):
                 previous = ZONE_BOSSES[self.zone][index][1]
                 last_kill = self.last_defeat_seconds.get(index, -10_000)
@@ -182,6 +194,7 @@ class BossRoute:
                 self.repeat_index = None
                 self.repeat_notice_visible = False
                 self.seen = False
+                return tuple(events)
             else:
                 return tuple(events)
 
@@ -190,8 +203,10 @@ class BossRoute:
             return tuple(events)
 
         spawn = ZONE_BOSSES[self.zone][self.next_index][0] * 60
-        # A stale chat line from before this encounter must not count.
-        if self.seconds >= spawn - 20 and _kill_evidence(
+        # A stale chat line from before this encounter must not count. A new
+        # centre-screen defeat notice can still confirm a kill if the health
+        # bar was hidden by effects throughout the fight.
+        if self.seconds >= spawn - 20 and (self.seen or current_centre_defeat) and _kill_evidence(
                 boss, lines, seen=self.seen, bar_visible=bar_visible, bar_name=bar_name):
             events.append(BossEvent("defeated", boss, self.next_index + 1))
             self.last_defeat_seconds[self.next_index] = self.seconds
