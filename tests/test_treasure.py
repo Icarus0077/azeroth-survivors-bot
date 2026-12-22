@@ -99,6 +99,7 @@ class TreasureTests(unittest.TestCase):
 
 
 class LevelUpTests(unittest.TestCase):
+    full_build = {"magma totem", "healing wave", "frost shock", "searing totem"}
     cards = (Card(1, "Magma Totem", "COMMON", False, .28, .54),
              Card(2, "Healing Wave", "UNCOMMON", False, .50, .54),
              Card(3, "Chain Lightning", "COMMON", False, .72, .54))
@@ -106,7 +107,7 @@ class LevelUpTests(unittest.TestCase):
     def pick(self, area, cooldown, healing="+5% healing"):
         lines = (TextLine(area, .28, .61, 1), TextLine(healing, .50, .61, 1),
                  TextLine(cooldown, .72, .61, 1))
-        return choose_card(self.cards, .90, {"healing wave"}, lines).name
+        return choose_card(self.cards, .90, self.full_build, lines).name
 
     def test_prefers_area_on_magma_totem(self):
         self.assertEqual(self.pick("+33% area", "-5% cooldown"), "Magma Totem")
@@ -142,6 +143,30 @@ class LevelUpTests(unittest.TestCase):
                  TextLine("+30% damage", .72, .61, 1))
         self.assertEqual(choose_card((totem, chain), .9, set(), lines), totem)
 
+    def test_learns_missing_requested_spell_from_saved_arathi_choices(self):
+        cards = (Card(1, "Healing Wave", "COMMON", True, .17, .54),
+                 Card(2, "Flame Shock", "RARE", True, .39, .54),
+                 Card(3, "Searing Totem", "COMMON", False, .61, .54),
+                 Card(4, "Frost Shock", "UNCOMMON", True, .83, .54))
+        self.assertEqual(choose_card(cards, .9, {"searing totem"}), cards[0])
+
+    def test_new_requested_spells_follow_order_without_rarity_priority(self):
+        magma = Card(1, "Magma Totem", "COMMON", True, .28, .54)
+        healing = Card(2, "Healing Wave", "COMMON", True, .50, .54)
+        frost = Card(3, "Frost Shock", "EPIC", True, .72, .54)
+        other = Card(4, "Flame Shock", "LEGENDARY", False, .85, .54)
+        self.assertEqual(choose_card((magma, healing, frost, other), .9, set()), magma)
+        self.assertEqual(choose_card((healing, frost, other), .9, {"magma totem"}), healing)
+        self.assertEqual(choose_card((frost, other), .9, {"magma totem", "healing wave"}), frost)
+        self.assertEqual(choose_card((magma, healing), .1, set()), healing)
+
+    def test_incomplete_build_preserves_slots_and_ignores_rarity(self):
+        new_legendary = Card(1, "Flame Shock", "LEGENDARY", True, .28, .54)
+        chain = Card(2, "Chain Lightning", "COMMON", False, .72, .54)
+        self.assertEqual(choose_card((new_legendary, chain), .9, set()), chain)
+        old_legendary = Card(1, "Flame Shock", "LEGENDARY", False, .28, .54)
+        self.assertEqual(choose_card((old_legendary, chain), .9, set()), chain)
+
     def test_damage_and_healing_upgrades_count(self):
         self.assertEqual(self.pick("+10% area", "+60% damage"), "Chain Lightning")
         heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
@@ -157,22 +182,22 @@ class LevelUpTests(unittest.TestCase):
                  TextLine("+10% max health", .72, .61, 1))
         self.assertEqual(choose_card((first, second), .9, set(), lines), first)
 
-    def test_learn_healing_wave_in_final_slot_before_ordinary_upgrades(self):
+    def test_learn_healing_wave_before_epic_or_legendary_upgrades(self):
         heal = Card(1, "Healing Wave", "UNCOMMON", True, .28, .54)
         spell = Card(2, "Searing Totem", "EPIC", False, .72, .54)
         lines = (TextLine("Takes a spell slot · 6/6", .28, .67, 1),
                  TextLine("+30% duration", .72, .61, 1))
         self.assertEqual(choose_card((heal, spell), .75, set(), lines), heal)
-        self.assertEqual(choose_card((heal, spell), .75, set(), lines[1:]), spell)
+        self.assertEqual(choose_card((heal, spell), .75, set(), lines[1:]), heal)
         legendary = Card(2, "Searing Totem", "LEGENDARY", False, .72, .54)
-        self.assertEqual(choose_card((heal, legendary), .75, set(), lines), legendary)
+        self.assertEqual(choose_card((heal, legendary), .75, set(), lines), heal)
 
     def test_legendary_stays_ahead_of_extra_targets(self):
         targets = Card(1, "Chain Lightning", "EPIC", False, .28, .54)
         legendary = Card(2, "Magma Totem", "LEGENDARY", False, .72, .54)
         lines = (TextLine("+2 targets", .28, .61, 1),
                  TextLine("+5% damage", .72, .61, 1))
-        self.assertEqual(choose_card((targets, legendary), .9, set(), lines), legendary)
+        self.assertEqual(choose_card((targets, legendary), .9, self.full_build, lines), legendary)
 
     def test_critical_health_prioritizes_healing_wave_over_more_area(self):
         heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
@@ -190,6 +215,8 @@ class LevelUpTests(unittest.TestCase):
             self.assertEqual(choose_card((bolt, requested), .9, set(), lines), requested)
         other = Card(2, "Earth Shock", "COMMON", False, .72, .54)
         self.assertEqual(choose_card((bolt, other), .9, set(), lines), bolt)
+        self.assertEqual(choose_card((bolt, other), .9, set(), ()), other)
+        self.assertEqual(choose_card((bolt, other), .9, self.full_build, lines), bolt)
 
 
 class HealthReadingTests(unittest.TestCase):

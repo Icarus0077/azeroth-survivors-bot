@@ -252,9 +252,12 @@ def _level_up_stat_score(changes: list[tuple[float, str]]) -> float:
     return points
 
 
+PREFERRED_SPELLS = ("magma totem", "healing wave", "frost shock", "searing totem")
+
+
 def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None,
                 lines: tuple[TextLine, ...] = ()) -> Card:
-    """Favor extra targets, stronger spells, healing and useful spell upgrades."""
+    """Learn the requested spells first, then weigh rarity and useful upgrades."""
     priorities = {
         "magma totem": 36,
         "healing wave": 30,
@@ -266,9 +269,11 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     }
     rarity_points = {"UNKNOWN": 0, "COMMON": 0, "UNCOMMON": 4, "RARE": 8, "EPIC": 13, "LEGENDARY": 20}
 
-    def score(card: Card) -> float:
+    def score(card: Card, include_rarity: bool = True) -> float:
         name = canonical_spell(card.name)
-        points = priorities.get(name, 5) + rarity_points.get(card.rarity, 0)
+        points = priorities.get(name, 5)
+        if include_rarity:
+            points += rarity_points.get(card.rarity, 0)
         column = _card_text(card, lines)
         changes = _changes(column)
         points += _extra_target_score(column)
@@ -289,9 +294,26 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
             points -= 20
         return points
 
-    preferred = {"magma totem", "healing wave", "frost shock", "searing totem"}
+    preferred = set(PREFERRED_SPELLS)
     if any(canonical_spell(card.name) in preferred for card in cards):
         cards = tuple(card for card in cards if canonical_spell(card.name) != "lightning bolt")
+    missing = preferred - (known_spells or set())
+    # A NEW SPELL label is direct evidence even if earlier OCR marked it learned.
+    missing.update(canonical_spell(card.name) for card in cards
+                   if card.is_new and canonical_spell(card.name) in preferred)
+    if missing:
+        new_preferred = [card for card in cards if card.is_new
+                         and canonical_spell(card.name) in missing]
+        if new_preferred:
+            if health is not None and health < .25:
+                healing = next((card for card in new_preferred
+                                if canonical_spell(card.name) == "healing wave"), None)
+                if healing is not None:
+                    return healing
+            return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(canonical_spell(card.name)))
+        # Keep free spell slots for the requested build when no requested new spell appears.
+        existing = [card for card in cards if not card.is_new and card.name != "UNKNOWN"]
+        return max(existing or cards, key=lambda card: score(card, include_rarity=False))
     legendary = [card for card in cards if card.rarity == "LEGENDARY" and card.name != "UNKNOWN"]
     if legendary:
         return max(legendary, key=score)

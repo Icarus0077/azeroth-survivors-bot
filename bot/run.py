@@ -173,6 +173,9 @@ def main() -> None:
                                                  and now - level_up_since < 2.0):
                         time.sleep(0.25)
                         continue
+                    if observation.state == "level_up":
+                        known_spells.update(canonical_spell(card.name) for card in observation.cards
+                                            if card.name != "UNKNOWN" and not card.is_new)
                     if now - last_click > 0.8:
                         card = (choose_card(observation.cards, last_health, known_spells, observation.lines)
                                 if observation.state == "level_up" else
