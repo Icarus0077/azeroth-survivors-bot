@@ -25,6 +25,12 @@ class Movement:
         self.boundary_turn = "D"
         self.boundary_turn_seconds = .62
         self.boundary_escape_steps = 0
+        self.obstacle_pending = False
+        self.obstacle_phase = 0
+        self.obstacle_attempts = 0
+        self.obstacle_routes = 0
+        self.obstacle_turn = "D"
+        self.obstacle_steps = 0
         self.shore_direction: str | None = None
         self.shore_escape_until = float("-inf")
         self.shore_turn_needed = False
@@ -121,8 +127,16 @@ class Movement:
              inland: float | None = None, terrain: np.ndarray | None = None,
              focus_enemy: bool = False, boss_due: bool = False,
              boss_visible: bool = False, orange: OrangeHazard = OrangeHazard(),
-             health: float | None = None) -> str:
+             health: float | None = None, obstacle_stall: bool = False,
+             water_stall: bool = False) -> str:
         now = time.monotonic()
+        if (boundary_message or building.inside or building.turn_away or water.risk
+                or water.surrounded or self.river.active or inland is not None
+                or self.shore_direction is not None or orange.risk):
+            self.obstacle_pending = False
+            self.obstacle_phase = 0
+        elif obstacle_stall and self.obstacle_phase in (0, 3):
+            self.obstacle_pending = True
         if (boundary_message and self.boundary_phase in (0, 4) and not
                 (building.inside or building.turn_away or water.risk or water.surrounded
                  or self.river.active or inland is not None or self.shore_direction is not None)):
@@ -167,6 +181,15 @@ class Movement:
             self.shore_direction = None
             self.shore_turn_needed = False
             return self._pulse(keyboard, turn_away, .68, "building_avoidance")
+        if water_stall and (water.risk or (inland is not None and abs(inland) > 35)):
+            # Repeated sideways corrections at the same spot can pin us
+            # against a rock beside the river. Leave that spot before trying
+            # to align with the bank again; never walk forward into the water.
+            self.shore_direction = None
+            self.shore_turn_needed = False
+            self.cache_best_distance = float("inf")
+            self.avoid_cache_until = max(self.avoid_cache_until, now + 12)
+            return self._pulse(keyboard, "S", .55, "bank_retrace")
         if self.shore_turn_needed and self.shore_direction:
             # Do not advance back towards the river after a successful retreat.
             self.shore_turn_needed = False
@@ -286,6 +309,31 @@ class Movement:
                 return self._moving_pulse(keyboard, None, .55, "boundary_leave_corner")
             self.boundary_phase = 0
             self.avoid_cache_until = max(self.avoid_cache_until, now + 20)
+            self.roam_phase_since = now
+        if self.obstacle_pending and self.obstacle_phase in (0, 3):
+            blocked_again = self.obstacle_phase == 3
+            self.obstacle_pending = False
+            self.obstacle_attempts += 1
+            if not blocked_again:
+                self.obstacle_routes += 1
+                self.obstacle_turn = "D" if self.obstacle_routes % 2 else "A"
+            self.obstacle_steps = 5
+            self.obstacle_phase = 1
+            self.avoid_cache_until = max(self.avoid_cache_until, now + 10)
+            self.cache_best_distance = float("inf")
+        if self.obstacle_phase == 1:
+            self.obstacle_phase = 2
+            return self._pulse(keyboard, "S", .45, "obstacle_backtrack")
+        if self.obstacle_phase == 2:
+            self.obstacle_phase = 3
+            return self._pulse(keyboard, self.obstacle_turn, .34, "obstacle_turn")
+        if self.obstacle_phase == 3:
+            if self.obstacle_steps:
+                self.obstacle_steps -= 1
+                self.walked_forward = True
+                return self._moving_pulse(keyboard, None, .55, "obstacle_detour")
+            self.obstacle_phase = 0
+            self.avoid_cache_until = max(self.avoid_cache_until, now + 10)
             self.roam_phase_since = now
         if health is not None and health >= .55:
             self.retreating = False

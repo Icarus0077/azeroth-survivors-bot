@@ -21,6 +21,7 @@ from bot.hazards import detect_orange_hazard
 from bot.minimap import CacheBudget, bank_turn, find_cache, map_displacement, map_texture
 from bot.mouse import click_client
 from bot.movement import Movement
+from bot.obstacles import ObstacleTracker, WaterStallTracker
 from bot.terrain import detect_water
 from bot.vision import Vision, canonical_spell, choose_card, choose_treasure, preferred_jewelry
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
@@ -51,6 +52,8 @@ def main() -> None:
     vision = Vision()
     movement = Movement(hwnd)
     boundary_tracker = BoundaryTracker()
+    obstacle_tracker = ObstacleTracker()
+    water_stall_tracker = WaterStallTracker()
     foe_focus = FoeFocus()
     boss_route = BossRoute()
     activate_game_window(hwnd)
@@ -70,6 +73,7 @@ def main() -> None:
     last_health: float | None = None
     last_game_seconds = 0
     previous_terrain = None
+    last_movement_result: str | None = None
     fast_dodge_armed = True
     cache_budget = CacheBudget()
     last_cache_affordable: bool | None = None
@@ -85,6 +89,10 @@ def main() -> None:
                     break
                 if not game_is_foreground(hwnd):
                     keyboard.release_all()
+                    previous_terrain = None
+                    obstacle_tracker.stalled_frames = 0
+                    water_stall_tracker.stalled_frames = 0
+                    last_movement_result = None
                     # Let the user switch windows freely while the game is paused.
                     if last_state == "pause_menu":
                         time.sleep(0.2)
@@ -101,6 +109,10 @@ def main() -> None:
                     image = capture_client(hwnd, grabber)
                 except RuntimeError:
                     keyboard.release_all()
+                    previous_terrain = None
+                    obstacle_tracker.stalled_frames = 0
+                    water_stall_tracker.stalled_frames = 0
+                    last_movement_result = None
                     if isinstance(hwnd, CdpSession):
                         raise
                     time.sleep(0.2)
@@ -123,6 +135,7 @@ def main() -> None:
                     fast_dodge_armed = False
                     quick_result = movement.step(keyboard, False, water, None, building,
                                                  orange=orange, health=last_health)
+                    last_movement_result = quick_result
                     log("orange_avoidance", action=quick_result, fast=True,
                         timer=None if not last_game_seconds else
                         f"{last_game_seconds // 60:02d}:{last_game_seconds % 60:02d}",
@@ -139,6 +152,9 @@ def main() -> None:
                 observation = vision.observe(image)
                 if observation.state != "playing":
                     previous_terrain = None
+                    obstacle_tracker.stalled_frames = 0
+                    water_stall_tracker.stalled_frames = 0
+                    last_movement_result = None
                 now = time.monotonic()
                 if observation.health is not None:
                     last_health = observation.health
@@ -242,6 +258,7 @@ def main() -> None:
                     or line.text.casefold().startswith("kills ")) for line in observation.lines)
                 if observation.timer is None and observation.health is None and not hud_visible:
                     keyboard.release_all()
+                    last_movement_result = None
                     time.sleep(.1)
                     continue
 
@@ -268,6 +285,24 @@ def main() -> None:
                         count=boundary_count,
                         displacement=None if displacement is None else round(displacement, 1))
                 inland = None if building.inside else bank_turn(image)
+                obstacle_stall = obstacle_tracker.update(
+                    displacement, movement.walked_forward,
+                    safe_ground=not (boundary or boundary_count or movement.boundary_phase
+                                     or orange.risk or movement.orange_escaping
+                                     or water.risk or water.surrounded or movement.river.active
+                                     or movement.shore_direction is not None
+                                     or building.inside or building.turn_away or inland is not None))
+                water_stall = water_stall_tracker.update(
+                    displacement, last_movement_result,
+                    near_water=(water.risk or (inland is not None and abs(inland) > 35))
+                    and not (water.surrounded or movement.river.active or orange.risk
+                             or building.inside or building.turn_away))
+                if obstacle_stall:
+                    log("obstacle_stall", timer=observation.timer, zone=boss_route.zone,
+                        displacement=round(displacement, 1))
+                if water_stall:
+                    log("bank_stall", timer=observation.timer, zone=boss_route.zone,
+                        displacement=round(displacement, 1))
                 # The Gold >= cache rule is identical in every zone. Keep the
                 # target visible to movement; its terrain, danger and boss
                 # branches decide when it is safe to pursue the chest.
@@ -280,7 +315,10 @@ def main() -> None:
                                                 boss_due=boss_route.due,
                                                 boss_visible=boss_route.visible(observation.boss_active, observation.priority_name),
                                                 orange=orange,
-                                                health=last_health)
+                                                health=last_health,
+                                                obstacle_stall=obstacle_stall,
+                                                water_stall=water_stall)
+                last_movement_result = movement_result
                 if movement_result == "stop":
                     outcome = "stopped_f8"
                     break
@@ -303,6 +341,12 @@ def main() -> None:
                     log("boundary_recovery", action=movement_result, timer=observation.timer,
                         health=observation.health, zone=boss_route.zone,
                         attempt=movement.boundary_attempts)
+                if movement_result.startswith("obstacle_"):
+                    log("obstacle_recovery", action=movement_result, timer=observation.timer,
+                        zone=boss_route.zone, attempt=movement.obstacle_attempts)
+                if movement_result == "bank_retrace":
+                    log("bank_retrace", timer=observation.timer, zone=boss_route.zone,
+                        displacement=None if displacement is None else round(displacement, 1))
                 if movement_result == "boss_search":
                     log("boss_search", timer=observation.timer, boss=boss_route.target,
                         number=boss_route.target_number, seen=boss_route.seen)
