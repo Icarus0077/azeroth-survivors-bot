@@ -70,7 +70,8 @@ class BuildingMovementTests(unittest.TestCase):
         result = self.controller.step(self.keyboard, False, self.water, self.cache, building)
         self.assertEqual(result, expected)
         self.keyboard.hold.assert_called_once_with(VK[key])
-        if expected == "move":
+        if expected == "move" or (expected == "cache_seek" and key == "W"
+                                  and self.cache.distance >= 25):
             self.keyboard.release.assert_not_called()
         else:
             self.keyboard.release.assert_called_once_with(VK[key])

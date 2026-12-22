@@ -17,7 +17,7 @@ from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
 from bot.hazards import detect_orange_hazard
-from bot.minimap import bank_turn, find_cache, map_texture
+from bot.minimap import CacheBudget, bank_turn, find_cache, map_texture
 from bot.mouse import click_client
 from bot.movement import Movement
 from bot.terrain import detect_water
@@ -67,8 +67,7 @@ def main() -> None:
     known_items: set[str] = set()
     last_health: float | None = None
     last_game_seconds = 0
-    last_gold: int | None = None
-    last_cache_cost: int | None = None
+    cache_budget = CacheBudget()
     last_cache_affordable: bool | None = None
     last_click = 0.0
     outcome = "timeout"
@@ -111,11 +110,12 @@ def main() -> None:
                 if orange.risk or water.risk or water.surrounded or building.inside or building.turn_away:
                     keyboard.release(VK["W"])
                 observation = vision.observe(image)
+                now = time.monotonic()
                 if observation.health is not None:
                     last_health = observation.health
                 if observation.state == "playing" and observation.gold is not None and observation.cache_cost is not None:
-                    last_gold, last_cache_cost = observation.gold, observation.cache_cost
-                    affordable = observation.gold >= observation.cache_cost
+                    cache_budget.observe(observation.gold, observation.cache_cost, now)
+                    affordable = cache_budget.affordable(now)
                     if affordable != last_cache_affordable:
                         log("cache_budget", gold=observation.gold, cost=observation.cache_cost,
                             affordable=affordable)
@@ -142,7 +142,6 @@ def main() -> None:
                     restore_from_assistant_window(hwnd, occluded=True)
                     time.sleep(0.2)
                     continue
-                now = time.monotonic()
                 if observation.state != last_state:
                     log("state", state=observation.state, timer=observation.timer, health=observation.health)
                     image.save(run_dir / f"state-{int(now-start):04d}-{observation.state}.png")
@@ -153,8 +152,10 @@ def main() -> None:
                             "BATTLEGROUND CACHE" in line.text.upper()
                             and .2 < line.x < .8 and .2 < line.y < .38
                             for line in observation.lines):
-                        log("cache_opened", gold_before=last_gold, cost_before=last_cache_cost,
+                        log("cache_opened", gold_before=cache_budget.gold, cost_before=cache_budget.cost,
                             timer=last_game_seconds)
+                    if observation.state == "treasure":
+                        cache_budget.invalidate()
                 if now - last_snapshot >= 30:
                     image.save(run_dir / f"frame-{int(now-start):04d}.png")
                     log("frame", elapsed=round(now-start, 1), timer=observation.timer,
@@ -228,14 +229,11 @@ def main() -> None:
                 boundary = boundary_count >= 2
                 inland = None if building.inside else bank_turn(image)
                 terrain = map_texture(image) if water.surrounded or escaping else None
-                can_buy_cache = (observation.gold is not None and observation.cache_cost is not None
-                                 and observation.gold >= observation.cache_cost)
-                cache = None if (not can_buy_cache or building.inside or building.turn_away or water.risk or
-                                 escaping or inland is not None or
-                                 orange.risk or movement.orange_escaping or
-                                 foe_focus.active or boss_route.due or
-                                 movement.retreating or
-                                 (last_health is not None and last_health < 0.4)) else find_cache(image)
+                # The Gold >= cache rule is identical in every zone. Keep the
+                # target visible to movement; its terrain, danger and boss
+                # branches decide when it is safe to pursue the chest.
+                cache = (find_cache(image) if cache_budget.affordable(now)
+                         and (last_health is None or last_health >= .4) else None)
                 was_inside = movement.inside
                 movement_result = movement.step(keyboard, boundary, water, cache, building, inland, terrain,
                                                 focus_enemy=(foe_focus.active and not boss_route.due)
@@ -289,10 +287,12 @@ def main() -> None:
                     log("bank_turn", timer=observation.timer, degrees=round(inland))
                 if movement_result == "cache_seek" and cache is not None:
                     log("cache_seek", key=movement.last_cache_key, distance=round(cache.distance, 1),
-                        forward=round(cache.forward, 1), right=round(cache.right, 1))
+                        forward=round(cache.forward, 1), right=round(cache.right, 1),
+                        gold=cache_budget.gold, cost=cache_budget.cost)
                 if movement_result == "cache_stuck" and cache is not None:
                     log("cache_stuck", distance=round(cache.distance, 1),
-                        forward=round(cache.forward, 1), right=round(cache.right, 1))
+                        forward=round(cache.forward, 1), right=round(cache.right, 1),
+                        gold=cache_budget.gold, cost=cache_budget.cost)
             if outcome in ("victory", "defeat"):
                 try:
                     equip_after_run(hwnd, grabber, vision, image, observation, log,

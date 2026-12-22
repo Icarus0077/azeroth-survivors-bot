@@ -264,24 +264,29 @@ class Movement:
             if cache.distance < self.cache_best_distance - 1.5 or cache.distance > self.cache_best_distance + 18:
                 self.cache_best_distance = cache.distance
                 self.cache_progress_at = now
-            elif now - self.cache_progress_at > 9:
-                self.avoid_cache_until = now + 20
+            elif now - self.cache_progress_at > 6:
+                self.avoid_cache_until = now + 12
                 self.cache_best_distance = float("inf")
                 self.cache_progress_at = now
                 self.roam_phase_since = now
                 side = "A" if cache.right < 0 else "D"
-                return self._pulse(keyboard, side, .9, "cache_stuck")
+                return self._pulse(keyboard, side, .5, "cache_stuck")
             # Face the route before approaching a cache. Backing toward a
             # marker can cross an unseen doorway behind the camera.
-            if cache.forward <= 0 or abs(cache.right) > cache.forward * 0.75:
+            tolerance = .25 if cache.distance < 25 else .45
+            if cache.forward <= 0 or abs(cache.right) > max(2.5, cache.forward * tolerance):
                 key = "D" if cache.right > 0 else "A"
                 angle = abs(math.atan2(cache.right, cache.forward))
-                seconds = min(.7, angle / math.radians(140))
+                # Feralas logs show that longer turns often overshoot a nearby
+                # icon and alternate A/D without reducing its distance.
+                seconds = min(.34, max(.07, angle / math.radians(260)))
             else:
                 key = "W"
                 self.walked_forward = True
-                seconds = .45 if cache.distance < 40 else .7
+                seconds = .3 if cache.distance < 25 else (.45 if cache.distance < 40 else .65)
             self.last_cache_key = key
+            if key == "W" and cache.distance >= 25:
+                return self._moving_pulse(keyboard, None, seconds, "cache_seek")
             return self._pulse(keyboard, key, seconds, "cache_seek")
         # Walk only where the camera has just checked the path. Turn once
         # between stretches so we never roam backwards into an unseen house.

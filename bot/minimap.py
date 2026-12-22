@@ -17,6 +17,27 @@ class CacheBearing:
     right: float
 
 
+@dataclass
+class CacheBudget:
+    """Keep the last readable HUD values across brief OCR gaps."""
+
+    gold: int | None = None
+    cost: int | None = None
+    seen_at: float = float("-inf")
+
+    def observe(self, gold: int | None, cost: int | None, now: float) -> None:
+        if gold is not None and cost is not None and gold >= 0 and cost > 0:
+            self.gold, self.cost, self.seen_at = gold, cost, now
+
+    def affordable(self, now: float) -> bool:
+        return (self.gold is not None and self.cost is not None
+                and 0 <= now - self.seen_at <= 15
+                and self.gold >= self.cost)
+
+    def invalidate(self) -> None:
+        self.seen_at = float("-inf")
+
+
 def find_cache(image: Image.Image) -> CacheBearing | None:
     rgb = np.asarray(image.convert("RGB"))
     height, width = rgb.shape[:2]
