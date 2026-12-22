@@ -5,7 +5,14 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-echo De achtergrondbot opent een apart Brave-profiel.
+echo Eerst wordt Brave met https://wow.aethus.pl/ geopend.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0open_background_brave.ps1"
+if errorlevel 1 (
+  echo Brave kon niet worden gestart. Python is niet gestart.
+  pause
+  exit /b 1
+)
+echo Brave staat klaar. Nu start de Python-bewaker.
 echo Controleer je huidige save. Importeer die indien nodig via Options / Saves / Import Save.
 echo Kies daarna Shaman, Normal en een zone en klik op Enter.
 echo Je kunt tijdens de run andere vensters gebruiken; laat Brave open.

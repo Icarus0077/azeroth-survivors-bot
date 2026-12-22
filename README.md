@@ -4,7 +4,7 @@ Lokale bot voor [Azeroth Survivors](https://wow.aethus.pl/) in Brave op Windows.
 
 ## Starten
 
-1. Dubbelklik één keer op [start_background_bot.cmd](start_background_bot.cmd). Dit opent een apart Brave-profiel voor de bot en laat de bewaker wachten. Controleer of daarin je huidige save staat. Als die ontbreekt, importeer je save via **Options → Saves → Import Save** in dit profiel.
+1. Dubbelklik één keer op [start_background_bot.cmd](start_background_bot.cmd). Dit opent eerst `https://wow.aethus.pl/` in het aparte Brave-profiel (of gebruikt het al geopende speltabblad) en start pas daarna Python en de bewaker. Controleer of daarin je huidige save staat. Als die ontbreekt, importeer je save via **Options → Saves → Import Save** in dit profiel.
 2. Kies in dat Brave-venster Shaman, Normal en een zone. Klik op **Enter**. Zodra `Move to Begin` verschijnt, start de bot de run. Je hoeft de bot voor de volgende zone niet opnieuw te starten.
 3. Je kunt Brave tijdens de run achter andere vensters laten staan en andere apps gebruiken. Laat Brave en het speltabblad open. Druk **Esc** om het spel te pauzeren; de bot wacht dan tot je op **Resume** klikt of opnieuw op **Esc** drukt. De tijdslimiet van 45 minuten loopt tijdens een pauze door.
 4. Houd **F8** ingedrukt om de bot en de bewaker te stoppen. De bot laat dan de ingedrukte toetsen los.
