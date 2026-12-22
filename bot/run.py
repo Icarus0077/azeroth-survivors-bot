@@ -17,6 +17,7 @@ from bot.cdp import CdpSession, DEFAULT_PROFILE
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
+from bot.game_clock import GameClock
 from bot.hazards import detect_orange_hazard
 from bot.minimap import CacheBudget, bank_turn, find_cache, map_displacement, map_texture
 from bot.mouse import click_client
@@ -56,6 +57,7 @@ def main() -> None:
     water_stall_tracker = WaterStallTracker()
     foe_focus = FoeFocus()
     boss_route = BossRoute()
+    game_clock = GameClock(max_seconds=min(args.max_seconds, 45 * 60))
     activate_game_window(hwnd)
     deadline = time.monotonic() + args.wait_focus
     while not game_is_foreground(hwnd) and time.monotonic() < deadline:
@@ -165,10 +167,8 @@ def main() -> None:
                         log("cache_budget", gold=observation.gold, cost=observation.cache_cost,
                             affordable=affordable)
                         last_cache_affordable = affordable
-                if observation.timer and len(observation.timer) == 5 and observation.timer[2] == ":":
-                    minute, second = observation.timer.split(":")
-                    if minute.isdigit() and second.isdigit():
-                        last_game_seconds = int(minute) * 60 + int(second)
+                game_clock.update(observation.timer, now)
+                last_game_seconds = game_clock.seconds
                 boss_events = boss_route.update(
                     lines=observation.lines, seconds=last_game_seconds,
                     bar_visible=observation.boss_active,

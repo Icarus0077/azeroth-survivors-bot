@@ -362,16 +362,19 @@ class Movement:
             return self._moving_pulse(keyboard, None, .55, "critical_retreat_move")
         if boss_due and not boss_visible:
             # The boss can leave the nameplate while another elite is nearby.
-            # Scan a small area instead of following loot or that elite away.
+            # Sweep across the nearby terrain instead of circling a tree or
+            # pole with the same turn direction on every search step.
             self.foe_active = True
             self.cache_best_distance = float("inf")
             self.roam_phase_since = now
             phase = self.boss_scan_phase
-            self.boss_scan_phase = (phase + 1) % 5
+            self.boss_scan_phase = (phase + 1) % 8
             self.walked_forward = True
-            if phase in (1, 3):
-                return self._moving_pulse(keyboard, None, .26, "boss_search")
-            return self._moving_pulse(keyboard, "D", .36, "boss_search")
+            if phase in (3, 7):
+                return self._moving_pulse(keyboard, "D" if phase == 3 else "A",
+                                          .35, "boss_search")
+            return self._moving_pulse(keyboard, None, .55, "boss_search")
+        self.boss_scan_phase = 0
         if focus_enemy:
             # Auto-cast spells favor elites and bosses. Orbit nearby instead
             # of running after loot or walking straight out of spell range.

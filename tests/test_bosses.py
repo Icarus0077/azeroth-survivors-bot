@@ -191,12 +191,14 @@ class BossMovementTests(unittest.TestCase):
         dry = WaterEstimate(False, 0, 0, 0, 0)
         cache = CacheBearing(30, 30, 0)
         with patch.object(movement, "_wait", return_value=None):
-            self.assertEqual(movement.step(keyboard, False, dry, cache,
-                                           boss_due=True, boss_visible=False), "boss_search")
-            keyboard.hold.assert_called_with(VK["D"])
-            self.assertEqual(movement.step(keyboard, False, dry, cache,
-                                           boss_due=True, boss_visible=False), "boss_search")
-            keyboard.hold.assert_called_with(VK["W"])
+            held_keys = []
+            for _ in range(8):
+                keyboard.reset_mock()
+                self.assertEqual(movement.step(keyboard, False, dry, cache,
+                                               boss_due=True, boss_visible=False), "boss_search")
+                held_keys.append([entry.args[0] for entry in keyboard.hold.call_args_list])
+            self.assertEqual(held_keys, [[VK["W"]]] * 3 + [[VK["W"], VK["D"]]]
+                             + [[VK["W"]]] * 3 + [[VK["W"], VK["A"]]])
             self.assertEqual(movement.step(keyboard, False, dry, cache,
                                            focus_enemy=True, boss_due=True, boss_visible=True), "foe_orbit")
 
