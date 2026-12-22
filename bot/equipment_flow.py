@@ -22,6 +22,7 @@ def _read_until(hwnd: int, grabber: mss.MSS, vision: Vision, wanted: str | tuple
                 stop_requested: Callable[[], bool] | None = None) -> tuple[Image.Image, Observation]:
     deadline = time.monotonic() + seconds
     check_stop = stop_requested or GameKeyboard(hwnd).stop_requested
+    last_state: str | None = None
     while time.monotonic() < deadline:
         if check_stop():
             raise RuntimeError("Stopped during equipment update")
@@ -35,6 +36,7 @@ def _read_until(hwnd: int, grabber: mss.MSS, vision: Vision, wanted: str | tuple
             time.sleep(.2)
             continue
         observation = vision.observe(image)
+        last_state = observation.state
         if observation.state == "occluded":
             restore_from_assistant_window(hwnd, occluded=True)
         elif observation.state == "pause_menu":
@@ -42,7 +44,7 @@ def _read_until(hwnd: int, grabber: mss.MSS, vision: Vision, wanted: str | tuple
         elif observation.state in ((wanted,) if isinstance(wanted, str) else wanted):
             return image, observation
         time.sleep(.2)
-    raise TimeoutError(f"Expected {wanted} screen after equipment navigation")
+    raise TimeoutError(f"Expected {wanted} screen after equipment navigation; last state: {last_state}")
 
 
 def _click_label(hwnd: int, image: Image.Image, observation: Observation, label: str,
@@ -64,6 +66,25 @@ def _safe_grid(image: Image.Image, observation: Observation) -> tuple[tuple[Gear
     return cells, names
 
 
+def _leave_result_screen(
+        hwnd: int, image: Image.Image, observation: Observation,
+        read_until: Callable[..., tuple[Image.Image, Observation]],
+        log: Callable[..., None]) -> tuple[Image.Image, Observation]:
+    result_state = observation.state
+    for attempt in range(3):
+        image, observation = read_until((result_state, "main_menu", "armory", "armory_character"))
+        if observation.state != result_state:
+            return image, observation
+        if not _click_label(hwnd, image, observation, "MAIN MENU", (.5, .75), (.85, .98)):
+            raise RuntimeError("Could not find Main Menu on the result screen")
+        time.sleep(.55)
+        image, observation = read_until((result_state, "main_menu", "armory", "armory_character"), seconds=5)
+        if observation.state != result_state:
+            return image, observation
+        log("result_still_open", attempt=attempt + 1)
+    raise RuntimeError("Main Menu did not open after three confirmed result clicks")
+
+
 def equip_after_run(hwnd: int, grabber: mss.MSS, vision: Vision, end_image: Image.Image,
                     end_observation: Observation, log: Callable[..., None],
                     stop_requested: Callable[[], bool] | None = None) -> None:
@@ -72,9 +93,8 @@ def equip_after_run(hwnd: int, grabber: mss.MSS, vision: Vision, end_image: Imag
         return _read_until(hwnd, grabber, vision, wanted, seconds, stop_requested)
 
     if end_observation.state in {"victory", "defeat"}:
-        end_image, end_observation = read_until(end_observation.state)
-        if not _click_label(hwnd, end_image, end_observation, "MAIN MENU", (.5, .75), (.85, .98)):
-            raise RuntimeError("Could not find Main Menu on the result screen")
+        end_image, end_observation = _leave_result_screen(
+            hwnd, end_image, end_observation, read_until, log)
     elif end_observation.state not in ("main_menu", "armory", "armory_character"):
         return
     image, observation = read_until(("main_menu", "armory", "armory_character"))
