@@ -49,6 +49,26 @@ class OrangeVisionTests(unittest.TestCase):
         self.rectangle((.60, .70, .69, .81))
         self.assertTrue(detect_orange_hazard(self.image).risk)
 
+    def test_thin_red_boss_ring_around_feet_is_detected(self):
+        width, height = self.image.size
+        for color in ((235, 20, 20), (255, 100, 10)):
+            self.image = Image.new("RGB", (width, height), (80, 95, 35))
+            ImageDraw.Draw(self.image).ellipse(
+                (.33 * width, .73 * height, .67 * width, .91 * height),
+                outline=color, width=9)
+            hazard = detect_orange_hazard(self.image)
+            self.assertTrue(hazard.risk, color)
+            self.assertTrue(hazard.ring, color)
+
+    def test_filled_red_attack_is_avoided_on_clear_side(self):
+        width, height = self.image.size
+        ImageDraw.Draw(self.image).rectangle(
+            (.60 * width, .42 * height, .80 * width, .82 * height),
+            fill=(235, 20, 20))
+        hazard = detect_orange_hazard(self.image)
+        self.assertTrue(hazard.risk)
+        self.assertEqual(hazard.safer_turn(), "A")
+
 
 class OrangeMovementTests(unittest.TestCase):
     def setUp(self):
@@ -58,14 +78,30 @@ class OrangeMovementTests(unittest.TestCase):
         self.cache = CacheBearing(30, 30, 0)
         self.right_hazard = OrangeHazard(True, 0, 0, 0, .8, .7)
 
-    def test_turn_then_move_away_before_resuming_cache_or_elite(self):
+    def test_roaming_keeps_moving_between_screens_and_stops_for_warning(self):
+        held = set()
+        self.keyboard.hold.side_effect = held.add
+        self.keyboard.release.side_effect = held.discard
+        self.keyboard.release_all.side_effect = held.clear
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None), "move")
+            self.assertEqual(held, {VK["W"]})
+            self.movement.roam_phase_since -= 8
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None), "move")
+            self.assertEqual(held, {VK["W"]})
+            warning = OrangeHazard(True, underfoot=.5, ring=True)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                orange=warning), "orange_retrace")
+            self.assertEqual(held, set())
+
+    def test_moves_while_steering_away_before_resuming_cache_or_elite(self):
         with patch.object(self.movement, "_wait", return_value=None):
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
-                                                focus_enemy=True, orange=self.right_hazard), "orange_turn")
-            self.keyboard.hold.assert_called_with(VK["A"])
+                                                focus_enemy=True, orange=self.right_hazard), "orange_evade")
+            self.keyboard.hold.assert_any_call(VK["W"])
+            self.keyboard.hold.assert_any_call(VK["A"])
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
-                                                focus_enemy=True), "orange_escape")
-            self.keyboard.hold.assert_called_with(VK["W"])
+                                                focus_enemy=True), "foe_orbit")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache), "cache_seek")
 
     def test_retrace_only_first_step_into_orange(self):
@@ -76,9 +112,10 @@ class OrangeMovementTests(unittest.TestCase):
                                                 orange=underfoot), "orange_retrace")
             self.keyboard.hold.assert_called_with(VK["S"])
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
-                                                orange=underfoot), "orange_turn")
+                                                orange=underfoot), "orange_evade")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
-                                                orange=underfoot), "orange_escape")
+                                                orange=underfoot), "orange_evade")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None), "move")
 
     def test_expired_escape_does_not_move_blindly_after_pause(self):
         with patch.object(self.movement, "_wait", return_value=None):
@@ -96,6 +133,11 @@ class OrangeMovementTests(unittest.TestCase):
         with patch.object(movement, "_wait", return_value=None):
             self.assertEqual(movement.step(self.keyboard, False, water, None,
                                            orange=self.right_hazard), "water_avoidance")
+
+    def test_ground_warning_takes_priority_over_boundary_recovery(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.assertEqual(self.movement.step(self.keyboard, True, self.dry, None,
+                                                orange=self.right_hazard), "orange_evade")
 
     def test_critical_health_retreats_before_focusing_foe_or_cache(self):
         with patch.object(self.movement, "_wait", return_value=None):

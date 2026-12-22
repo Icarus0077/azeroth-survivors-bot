@@ -102,6 +102,14 @@ def main() -> None:
                         raise
                     time.sleep(0.2)
                     continue
+                water = detect_water(image)
+                orange = detect_orange_hazard(image)
+                escaping = movement.river.active
+                building = detect_building(image, in_river=water.surrounded or escaping)
+                # Boss movement continues through OCR. Stop moving forward as soon
+                # as the current frame shows an unsafe path.
+                if orange.risk or water.risk or water.surrounded or building.inside or building.turn_away:
+                    keyboard.release(VK["W"])
                 observation = vision.observe(image)
                 if observation.health is not None:
                     last_health = observation.health
@@ -218,10 +226,6 @@ def main() -> None:
                 boundary_count = sum("CANNOT LEAVE THE BATTLEFIELD" in line.text.upper() and line.x < 0.25 and line.y > 0.7
                                      for line in observation.lines)
                 boundary = boundary_count >= 2
-                water = detect_water(image)
-                orange = detect_orange_hazard(image)
-                escaping = movement.river.active
-                building = detect_building(image, in_river=water.surrounded or escaping)
                 inland = None if building.inside else bank_turn(image)
                 terrain = map_texture(image) if water.surrounded or escaping else None
                 can_buy_cache = (observation.gold is not None and observation.cache_cost is not None
@@ -270,6 +274,8 @@ def main() -> None:
                         right=round(water.right, 2), underfoot=round(water.underfoot, 2))
                 if movement_result.startswith("orange_"):
                     log("orange_avoidance", action=movement_result, timer=observation.timer,
+                        zone=boss_route.zone, boss=boss_route.target if boss_route.due else None,
+                        ring=orange.ring,
                         left=round(orange.left, 2), near_left=round(orange.near_left, 2),
                         underfoot=round(orange.underfoot, 2), right=round(orange.right, 2),
                         near_right=round(orange.near_right, 2))

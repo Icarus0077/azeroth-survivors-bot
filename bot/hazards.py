@@ -1,4 +1,4 @@
-"""Detect broad orange ground warnings without chasing every fire spark."""
+"""Detect red and orange ground warnings without chasing every fire spark."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ class OrangeHazard:
     underfoot: float = 0.0
     right: float = 0.0
     near_right: float = 0.0
+    ring: bool = False
 
     def safer_turn(self) -> str:
         left_exposure = self.left + self.near_left * 1.5
@@ -25,28 +26,41 @@ class OrangeHazard:
 
 
 def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
-    """Look for connected orange areas ahead or beside the player's feet."""
+    """Look for filled attack areas and thin warning rings around the player."""
     rgb = cv2.resize(np.asarray(image.convert("RGB")), (864, 686), interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     hue, saturation, value = cv2.split(hsv)
     red, green, blue = (rgb[:, :, i].astype(np.int16) for i in range(3))
     orange = ((hue <= 24) & (saturation > 95) & (value > 85)
-              & (red > green * 1.1) & (green > blue * 1.28)).astype(np.uint8)
-    # Thin totem beams, sparks and damage numbers do not cover the ground.
-    broad = cv2.morphologyEx(orange, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+              & (red > green * 1.1) & (green > blue * 1.28))
+    red_warning = (((hue <= 9) | (hue >= 170)) & (saturation > 100) & (value > 65)
+                   & (red > green * 1.3) & (red > blue * 1.3))
+    ground = (orange | red_warning).astype(np.uint8)
+    # Broad patches are ground attacks; smaller morphology keeps narrow ring outlines.
+    broad = cv2.morphologyEx(ground, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    outline = cv2.morphologyEx(ground, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     height, width = broad.shape
 
-    def fraction(x1: float, x2: float, y1: float, y2: float) -> float:
-        patch = broad[round(height * y1):round(height * y2), round(width * x1):round(width * x2)]
+    def fraction(mask: np.ndarray, x1: float, x2: float, y1: float, y2: float) -> float:
+        patch = mask[round(height * y1):round(height * y2), round(width * x1):round(width * x2)]
         return float(patch.mean())
 
-    left = fraction(.20, .40, .42, .68)
-    near_left = fraction(.25, .43, .65, .82)
-    underfoot = fraction(.43, .57, .65, .82)
-    right = fraction(.60, .80, .42, .68)
-    near_right = fraction(.57, .75, .65, .82)
+    left = fraction(broad, .20, .40, .42, .68)
+    near_left = fraction(broad, .25, .43, .65, .82)
+    underfoot = fraction(broad, .43, .57, .65, .82)
+    right = fraction(broad, .60, .80, .42, .68)
+    near_right = fraction(broad, .57, .75, .65, .82)
+    ring_left = fraction(outline, .33, .43, .78, .91)
+    ring_right = fraction(outline, .57, .67, .78, .91)
+    ring_bottom = fraction(outline, .43, .57, .85, .92)
+    ring = min(ring_left, ring_right) >= .08 and ring_bottom >= .08
+    if ring:
+        # A ring around the feet is dangerous even when its centre is transparent.
+        near_left = max(near_left, ring_left)
+        near_right = max(near_right, ring_right)
+        underfoot = max(underfoot, .35)
     risk = (underfoot >= .27 or near_left >= .55 or near_right >= .55
             or (underfoot >= .12 and max(near_left, near_right) >= .26)
             or (left >= .25 and near_left >= .08)
             or (right >= .25 and near_right >= .08))
-    return OrangeHazard(risk, left, near_left, underfoot, right, near_right)
+    return OrangeHazard(risk, left, near_left, underfoot, right, near_right, ring)

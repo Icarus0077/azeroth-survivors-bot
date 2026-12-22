@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from bot.bosses import BossRoute, ZONE_BOSSES
 from bot.buildings import BuildingEstimate
+from bot.hazards import OrangeHazard
 from bot.keyboard import VK
 from bot.minimap import CacheBearing
 from bot.movement import Movement
@@ -155,3 +156,27 @@ class BossMovementTests(unittest.TestCase):
             self.assertEqual(movement.step(keyboard, False, dry, None,
                                            BuildingEstimate(turn_away="A"),
                                            boss_due=True), "building_avoidance")
+
+    def test_keeps_forward_pressed_during_boss_fight_until_ground_warning(self):
+        movement = Movement(42)
+        keyboard = Mock()
+        held = set()
+        keyboard.hold.side_effect = held.add
+        keyboard.release.side_effect = held.discard
+        keyboard.release_all.side_effect = held.clear
+        dry = WaterEstimate(False, 0, 0, 0, 0)
+        with patch.object(movement, "_wait", return_value=None):
+            self.assertEqual(movement.step(keyboard, False, dry, None,
+                                           boss_due=True, boss_visible=True,
+                                           focus_enemy=True), "foe_orbit")
+            self.assertEqual(held, {VK["W"]})
+            self.assertEqual(movement.step(keyboard, False, dry, None,
+                                           boss_due=True, boss_visible=True,
+                                           focus_enemy=True), "foe_orbit")
+            self.assertEqual(held, {VK["W"]})
+            warning = OrangeHazard(True, underfoot=.5, ring=True)
+            self.assertEqual(movement.step(keyboard, False, dry, None,
+                                           boss_due=True, boss_visible=True,
+                                           focus_enemy=True, orange=warning), "orange_retrace")
+            self.assertEqual(held, set())
+            keyboard.hold.assert_any_call(VK["S"])

@@ -60,13 +60,29 @@ class Movement:
             time.sleep(max(0.0, min(0.05, deadline - time.monotonic())))
         return None
 
-    def _pulse(self, keyboard: GameKeyboard, key: str, seconds: float, action: str) -> str:
+    def _pulse(self, keyboard: GameKeyboard, key: str | tuple[str, ...], seconds: float, action: str) -> str:
+        keys = (key,) if isinstance(key, str) else key
         keyboard.release_all()
-        keyboard.hold(VK[key])
+        for name in keys:
+            keyboard.hold(VK[name])
         try:
             return self._wait(keyboard, seconds) or action
         finally:
-            keyboard.release(VK[key])
+            for name in reversed(keys):
+                keyboard.release(VK[name])
+
+    def _moving_pulse(self, keyboard: GameKeyboard, turn: str | None,
+                      seconds: float, action: str) -> str:
+        """Keep walking through the next screenshot while spells auto-cast."""
+        keyboard.release_all()
+        keyboard.hold(VK["W"])
+        if turn is not None:
+            keyboard.hold(VK[turn])
+        try:
+            return self._wait(keyboard, seconds) or action
+        finally:
+            if turn is not None:
+                keyboard.release(VK[turn])
 
     def _leave_building(self, keyboard: GameKeyboard, building: BuildingEstimate) -> str:
         self.shore_direction = None
@@ -179,31 +195,24 @@ class Movement:
             self.roam_phase_since = time.monotonic()
             return self._pulse(keyboard, "W", .45, "shore_escape")
         self.shore_direction = None
-        if boundary_message and time.monotonic() - self.last_recovery > 12:
+        if orange.risk:
+            new_hazard = self.orange_phase is None
+            self.orange_phase = "escape"
+            self.orange_phase_at = now
+            self.cache_best_distance = float("inf")
+            if new_hazard and walked_forward and orange.underfoot >= .27:
+                return self._pulse(keyboard, "S", .35, "orange_retrace")
+            self.walked_forward = True
+            return self._pulse(keyboard, ("W", orange.safer_turn()), .42, "orange_evade")
+        if self.orange_phase is not None:
             self.orange_phase = None
+        if boundary_message and time.monotonic() - self.last_recovery > 12:
             self.last_recovery = time.monotonic()
             self.avoid_cache_until = max(self.avoid_cache_until, self.last_recovery + 7)
             self.cache_best_distance = float("inf")
             self.roam_phase = 1
             self.roam_phase_since = self.last_recovery
             return self._pulse(keyboard, "D", 1.05, "boundary_recovery")
-        if orange.risk and self.orange_phase is None:
-            self.orange_phase = "turn"
-            self.orange_phase_at = now
-            self.cache_best_distance = float("inf")
-            if walked_forward and orange.underfoot >= .27:
-                return self._pulse(keyboard, "S", .4, "orange_retrace")
-        if self.orange_phase == "check" and not orange.risk:
-            self.orange_phase = None
-        if self.orange_phase in {"turn", "check"}:
-            self.orange_phase = "advance"
-            self.orange_phase_at = now
-            return self._pulse(keyboard, orange.safer_turn(), .48, "orange_turn")
-        if self.orange_phase == "advance":
-            self.orange_phase = "check"
-            self.orange_phase_at = now
-            self.walked_forward = True
-            return self._pulse(keyboard, "W", .55, "orange_escape")
         if health is not None and health >= .55:
             self.retreating = False
         elif health is not None and health < .35:
@@ -217,9 +226,10 @@ class Movement:
             self.roam_phase_since = now
             if now - self.retreat_turn_at > 5:
                 self.retreat_turn_at = now
-                return self._pulse(keyboard, orange.safer_turn(), .55, "critical_retreat_turn")
+                self.walked_forward = True
+                return self._moving_pulse(keyboard, orange.safer_turn(), .55, "critical_retreat_turn")
             self.walked_forward = True
-            return self._pulse(keyboard, "W", .55, "critical_retreat_move")
+            return self._moving_pulse(keyboard, None, .55, "critical_retreat_move")
         if boss_due and not boss_visible:
             # The boss can leave the nameplate while another elite is nearby.
             # Scan a small area instead of following loot or that elite away.
@@ -228,10 +238,10 @@ class Movement:
             self.roam_phase_since = now
             phase = self.boss_scan_phase
             self.boss_scan_phase = (phase + 1) % 5
+            self.walked_forward = True
             if phase in (1, 3):
-                self.walked_forward = True
-                return self._pulse(keyboard, "W", .26, "boss_search")
-            return self._pulse(keyboard, "D", .36, "boss_search")
+                return self._moving_pulse(keyboard, None, .26, "boss_search")
+            return self._moving_pulse(keyboard, "D", .36, "boss_search")
         if focus_enemy:
             # Auto-cast spells favor elites and bosses. Orbit nearby instead
             # of running after loot or walking straight out of spell range.
@@ -241,10 +251,10 @@ class Movement:
             self.roam_phase_since = time.monotonic()
             phase = self.foe_phase
             self.foe_phase = (phase + 1) % 3
-            if phase == 0:
-                return self._pulse(keyboard, "D", .28, "foe_orbit")
             self.walked_forward = True
-            return self._pulse(keyboard, "W", .38, "foe_orbit")
+            if phase == 0:
+                return self._moving_pulse(keyboard, "D", .28, "foe_orbit")
+            return self._moving_pulse(keyboard, None, .38, "foe_orbit")
         if self.foe_active:
             self.foe_active = False
             self.foe_phase = 0
@@ -278,6 +288,7 @@ class Movement:
         if time.monotonic() - self.roam_phase_since > 7:
             self.roam_phase = (self.roam_phase + 1) % 2
             self.roam_phase_since = time.monotonic()
-            return self._pulse(keyboard, "D" if self.roam_phase else "A", .68, "move")
+            self.walked_forward = True
+            return self._moving_pulse(keyboard, "D" if self.roam_phase else "A", .68, "move")
         self.walked_forward = True
-        return self._pulse(keyboard, "W", .65, "move")
+        return self._moving_pulse(keyboard, None, .65, "move")

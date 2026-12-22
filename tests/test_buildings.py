@@ -70,7 +70,10 @@ class BuildingMovementTests(unittest.TestCase):
         result = self.controller.step(self.keyboard, False, self.water, self.cache, building)
         self.assertEqual(result, expected)
         self.keyboard.hold.assert_called_once_with(VK[key])
-        self.keyboard.release.assert_called_once_with(VK[key])
+        if expected == "move":
+            self.keyboard.release.assert_not_called()
+        else:
+            self.keyboard.release.assert_called_once_with(VK[key])
 
     def test_door_overrides_cache_and_requires_another_look(self):
         with patch.object(self.controller, "_wait", return_value=None):
