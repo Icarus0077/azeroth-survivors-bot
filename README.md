@@ -60,6 +60,10 @@ Voor de rivier kijkt de bot naar de kleur van het water voor de speler en rond d
 
 Staat de Shaman al in het water, dan onderbreekt de bot het zoeken naar kisten. Hij richt zich op de oever en loopt in korte stappen naar het land. Na iedere stap vergelijkt hij het terrein op de minimap. Als het terrein twee stappen lang niet verschuift, probeert hij schuin langs de rotsen uit het water te komen. De bot zoekt pas weer kisten na meerdere droge beelden en een wachttijd van twintig seconden. Bij een onleesbare minimap gebruikt hij de zichtbare omgeving. In `events.jsonl` staan de pogingen onder `river_escape` en een herkende terugkeer op het droge onder `river_exit`.
 
+### Zonegrenzen
+
+In alle zones reageert de bot op één melding `You cannot leave the battlefield`, ook als OCR een paar letters verkeerd leest. Hij loopt kort terug, draait weg van de grens en loopt daarheen voordat hij weer een kist of baas volgt. Bij een nieuwe melding of uitblijvende beweging op de minimap probeert hij de andere draairichting. Een onveranderde oude chatmelding is geen nieuwe waarschuwing zolang de bot vooruitkomt. Water, gebouwen en aanvalsvlakken blijven voorrang houden. De herstelroute is met de opgeslagen Feralas-grenslus gecontroleerd en moet in een nieuwe run live worden bevestigd.
+
 ### Rode en oranje aanvallen
 
 Dezelfde beeldherkenning controleert bij elke baas rode en oranje aanvalsvlakken en smalle waarschuwingsringen rond de voeten. De bot laat de voorwaartse toets los zodra het nieuwe beeld een aanval, water of een gebouw toont. Bij een aanval wijkt hij eerst zo nodig kort achteruit en loopt vervolgens al draaiend naar de vrijere kant; hij bekijkt het volgende beeld voordat hij opnieuw kiest. Kistzoeken en het omcirkelen van elites wachten tot het gevaar voorbij is. Kleine vonken, dunne totemstralen en het oranje op zijn eigen uitrusting tellen niet mee. Water en gebouwen blijven voorgaan. Een eerder gemiste ring is op een opgeslagen Feralas-beeld herkend; gedrag tegen alle bazen moet nog in nieuwe runs worden bevestigd.

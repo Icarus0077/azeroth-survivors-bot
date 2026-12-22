@@ -19,7 +19,10 @@ from bot.window import game_is_foreground
 class Movement:
     def __init__(self, hwnd: int):
         self.hwnd = hwnd
-        self.last_recovery = float("-inf")
+        self.boundary_pending = False
+        self.boundary_phase = 0
+        self.boundary_attempts = 0
+        self.boundary_turn = "D"
         self.shore_direction: str | None = None
         self.shore_escape_until = float("-inf")
         self.shore_turn_needed = False
@@ -115,9 +118,15 @@ class Movement:
              boss_visible: bool = False, orange: OrangeHazard = OrangeHazard(),
              health: float | None = None) -> str:
         now = time.monotonic()
+        if (boundary_message and self.boundary_phase == 0 and not
+                (building.inside or building.turn_away or water.risk or water.surrounded
+                 or self.river.active or inland is not None or self.shore_direction is not None)):
+            self.boundary_pending = True
         if self.orange_phase is not None and now - self.orange_phase_at > 4:
             self.orange_phase = None
         if building.inside:
+            self.boundary_pending = False
+            self.boundary_phase = 0
             self.orange_phase = None
             if self.river.active:
                 self.river = RiverEscape()
@@ -133,6 +142,8 @@ class Movement:
             self.avoid_cache_until = max(self.avoid_cache_until, self.roam_phase_since + 12)
             self.roam_phase = 0
         if water.surrounded or self.river.active:
+            self.boundary_pending = False
+            self.boundary_phase = 0
             self.orange_phase = None
             self.shore_direction = None
             self.shore_turn_needed = False
@@ -145,6 +156,8 @@ class Movement:
                 return self._pulse(keyboard, *action)
             self.river = RiverEscape()
         if turn_away and not water.risk:
+            self.boundary_pending = False
+            self.boundary_phase = 0
             self.orange_phase = None
             self.shore_direction = None
             self.shore_turn_needed = False
@@ -154,6 +167,8 @@ class Movement:
             self.shore_turn_needed = False
             return self._pulse(keyboard, self.shore_direction, .9, "water_avoidance")
         if water.risk:
+            self.boundary_pending = False
+            self.boundary_phase = 0
             self.orange_phase = None
             now = time.monotonic()
             self.cache_best_distance = float("inf")
@@ -177,7 +192,9 @@ class Movement:
             return self._pulse(keyboard, self.shore_direction, .9, "water_avoidance")
         # A tree or a spell can hide the water from the camera. Steer away
         # from a nearby river before considering a cache or the roam timer.
-        if inland is not None and not boundary_message:
+        if inland is not None:
+            self.boundary_pending = False
+            self.boundary_phase = 0
             self.orange_phase = None
             self.roam_phase_since = time.monotonic()
             self.cache_best_distance = float("inf")
@@ -186,6 +203,8 @@ class Movement:
                 side = "D" if inland > 0 else "A"
                 return self._pulse(keyboard, side, min(.7, abs(inland) / 140), "bank_turn")
         if self.shore_direction is not None and time.monotonic() < self.shore_escape_until:
+            self.boundary_pending = False
+            self.boundary_phase = 0
             # A/D rotate the camera. Continuing to hold them on dry ground
             # can bring the river back into view and restart the same turn.
             if water.ahead > .32 or water.underfoot > .25:
@@ -206,13 +225,25 @@ class Movement:
             return self._pulse(keyboard, ("W", orange.safer_turn()), .42, "orange_evade")
         if self.orange_phase is not None:
             self.orange_phase = None
-        if boundary_message and time.monotonic() - self.last_recovery > 12:
-            self.last_recovery = time.monotonic()
-            self.avoid_cache_until = max(self.avoid_cache_until, self.last_recovery + 7)
+        if self.boundary_pending and self.boundary_phase == 0:
+            self.boundary_pending = False
+            self.boundary_attempts += 1
+            self.boundary_turn = "D" if self.boundary_attempts % 2 else "A"
+            self.boundary_phase = 1
+            self.avoid_cache_until = max(self.avoid_cache_until, now + 12)
             self.cache_best_distance = float("inf")
             self.roam_phase = 1
-            self.roam_phase_since = self.last_recovery
-            return self._pulse(keyboard, "D", 1.05, "boundary_recovery")
+            self.roam_phase_since = now
+        if self.boundary_phase == 1:
+            self.boundary_phase = 2
+            return self._pulse(keyboard, "S", .55, "boundary_backtrack")
+        if self.boundary_phase == 2:
+            self.boundary_phase = 3
+            return self._pulse(keyboard, self.boundary_turn, .62, "boundary_turn")
+        if self.boundary_phase == 3:
+            self.boundary_phase = 0
+            self.walked_forward = True
+            return self._moving_pulse(keyboard, None, .55, "boundary_inland")
         if health is not None and health >= .55:
             self.retreating = False
         elif health is not None and health < .35:

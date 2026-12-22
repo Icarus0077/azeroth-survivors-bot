@@ -11,13 +11,14 @@ import time
 import mss
 
 from bot.buildings import detect_building
+from bot.boundary import BoundaryTracker, boundary_warning_count
 from bot.bosses import BossRoute
 from bot.cdp import CdpSession, DEFAULT_PROFILE
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
 from bot.hazards import detect_orange_hazard
-from bot.minimap import CacheBudget, bank_turn, find_cache, map_texture
+from bot.minimap import CacheBudget, bank_turn, find_cache, map_displacement, map_texture
 from bot.mouse import click_client
 from bot.movement import Movement
 from bot.terrain import detect_water
@@ -49,6 +50,7 @@ def main() -> None:
 
     vision = Vision()
     movement = Movement(hwnd)
+    boundary_tracker = BoundaryTracker()
     foe_focus = FoeFocus()
     boss_route = BossRoute()
     activate_game_window(hwnd)
@@ -67,6 +69,7 @@ def main() -> None:
     known_items: set[str] = set()
     last_health: float | None = None
     last_game_seconds = 0
+    previous_terrain = None
     cache_budget = CacheBudget()
     last_cache_affordable: bool | None = None
     last_click = 0.0
@@ -110,6 +113,8 @@ def main() -> None:
                 if orange.risk or water.risk or water.surrounded or building.inside or building.turn_away:
                     keyboard.release(VK["W"])
                 observation = vision.observe(image)
+                if observation.state != "playing":
+                    previous_terrain = None
                 now = time.monotonic()
                 if observation.health is not None:
                     last_health = observation.health
@@ -224,11 +229,17 @@ def main() -> None:
                 if focus_event:
                     log("foe_focus", event=focus_event, target=foe_focus.name or previous_foe,
                         timer=observation.timer)
-                boundary_count = sum("CANNOT LEAVE THE BATTLEFIELD" in line.text.upper() and line.x < 0.25 and line.y > 0.7
-                                     for line in observation.lines)
-                boundary = boundary_count >= 2
+                terrain = map_texture(image)
+                displacement = map_displacement(previous_terrain, terrain)
+                previous_terrain = terrain
+                boundary = boundary_tracker.update(observation.lines, displacement,
+                                                   movement.walked_forward)
+                boundary_count = boundary_warning_count(observation.lines)
+                if boundary:
+                    log("boundary_warning", timer=observation.timer, zone=boss_route.zone,
+                        count=boundary_count,
+                        displacement=None if displacement is None else round(displacement, 1))
                 inland = None if building.inside else bank_turn(image)
-                terrain = map_texture(image) if water.surrounded or escaping else None
                 # The Gold >= cache rule is identical in every zone. Keep the
                 # target visible to movement; its terrain, danger and boss
                 # branches decide when it is safe to pursue the chest.
@@ -260,8 +271,10 @@ def main() -> None:
                         exit_x=None if building.exit_x is None else round(building.exit_x, 2))
                     if movement_result == "building_avoidance" or (building.inside and not was_inside):
                         image.save(run_dir / f"building-{int(now-start):04d}.png")
-                if movement_result == "boundary_recovery":
-                    log("boundary_recovery", timer=observation.timer, health=observation.health)
+                if movement_result.startswith("boundary_"):
+                    log("boundary_recovery", action=movement_result, timer=observation.timer,
+                        health=observation.health, zone=boss_route.zone,
+                        attempt=movement.boundary_attempts)
                 if movement_result == "boss_search":
                     log("boss_search", timer=observation.timer, boss=boss_route.target,
                         number=boss_route.target_number, seen=boss_route.seen)
