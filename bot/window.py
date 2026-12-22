@@ -11,6 +11,8 @@ from PIL import Image
 import win32con
 import win32gui
 
+from bot.cdp import CdpSession, VIEW_WIDTH, VIEW_HEIGHT, CHROME_TOP
+
 
 def enable_dpi_awareness() -> None:
     """Keep Win32 coordinates aligned with physical screenshot pixels."""
@@ -51,15 +53,19 @@ def find_game_window() -> int:
     return matches[0]
 
 
-def game_is_foreground(hwnd: int) -> bool:
+def game_is_foreground(hwnd: int | CdpSession) -> bool:
+    if isinstance(hwnd, CdpSession):
+        return not hwnd.closed
     foreground = win32gui.GetForegroundWindow()
     # Brave keeps the same window handle when the user switches tabs.
     return bool(foreground and win32gui.GetAncestor(foreground, win32con.GA_ROOT) == hwnd
                 and _game_tab_active(hwnd))
 
 
-def activate_game_window(hwnd: int) -> bool:
+def activate_game_window(hwnd: int | CdpSession) -> bool:
     """Bring the game forward when the user explicitly starts the bot."""
+    if isinstance(hwnd, CdpSession):
+        return not hwnd.closed
     if not win32gui.IsWindow(hwnd):
         return False
     try:
@@ -73,15 +79,19 @@ def activate_game_window(hwnd: int) -> bool:
     return game_is_foreground(hwnd)
 
 
-def restore_from_assistant_window(hwnd: int, *, occluded: bool = False) -> bool:
+def restore_from_assistant_window(hwnd: int | CdpSession, *, occluded: bool = False) -> bool:
     """Resume a run if this assistant's own window briefly covered the game."""
+    if isinstance(hwnd, CdpSession):
+        return False
     foreground = win32gui.GetForegroundWindow()
     if not occluded and win32gui.GetWindowText(foreground) not in {"ChatGPT", "Codex"}:
         return False
     return activate_game_window(hwnd)
 
 
-def client_bounds(hwnd: int) -> Bounds:
+def client_bounds(hwnd: int | CdpSession) -> Bounds:
+    if isinstance(hwnd, CdpSession):
+        return Bounds(0, 0, VIEW_WIDTH, VIEW_HEIGHT + CHROME_TOP)
     if not win32gui.IsWindow(hwnd):
         raise RuntimeError("The game window has closed")
     left, top = win32gui.ClientToScreen(hwnd, (0, 0))
@@ -91,7 +101,9 @@ def client_bounds(hwnd: int) -> Bounds:
     return Bounds(left, top, right, bottom)
 
 
-def capture_client(hwnd: int, grabber: mss.MSS) -> Image.Image:
+def capture_client(hwnd: int | CdpSession, grabber: mss.MSS) -> Image.Image:
+    if isinstance(hwnd, CdpSession):
+        return hwnd.capture()
     if not game_is_foreground(hwnd):
         raise RuntimeError("Game window lost focus; capture paused")
     shot = grabber.grab(client_bounds(hwnd).as_mss())

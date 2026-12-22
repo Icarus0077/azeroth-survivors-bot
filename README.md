@@ -1,19 +1,19 @@
 # Azeroth Survivors bot
 
-Lokale bot voor [Azeroth Survivors](https://wow.aethus.pl/) in Brave op Windows. Je kiest Shaman, Normal en de zone. Zodra jij op **Enter** klikt, speelt de bot die run in het zichtbare spelvenster. Na het resultaat wacht hij op de volgende zone die jij kiest.
+Lokale bot voor [Azeroth Survivors](https://wow.aethus.pl/) in Brave op Windows. Je kiest Shaman, Normal en de zone. Zodra jij op **Enter** klikt, speelt de bot die run. In de achtergrondmodus kun je tijdens het spelen andere apps gebruiken. Na het resultaat wacht hij op de volgende zone die jij kiest.
 
 ## Starten
 
-1. Open [Azeroth Survivors](https://wow.aethus.pl/) in Brave en dubbelklik één keer op [start_bot.cmd](start_bot.cmd). De bewaker blijft wachten en bedient het menu niet.
-2. Kies Shaman, Normal en een zone. Klik in Brave op **Enter**. Zodra `Move to Begin` verschijnt, start de bot de run. Als je de bewaker pas na Enter start, sluit hij ook aan op een zichtbare, lopende run zodra hij het spel of een level-up herkent. Je hoeft de bot voor de volgende zone niet opnieuw te starten.
-3. Laat het Brave-venster zichtbaar tijdens de run. Druk **Esc** om het spel te pauzeren. Zodra de bot het pauzescherm herkent, wacht hij tot je op **Resume** klikt of opnieuw op **Esc** drukt. De tijdslimiet van 45 minuten loopt tijdens een pauze door.
+1. Dubbelklik één keer op [start_background_bot.cmd](start_background_bot.cmd). Dit opent een apart Brave-profiel voor de bot en laat de bewaker wachten. Controleer of daarin je huidige save staat. Als die ontbreekt, importeer je save via **Options → Saves → Import Save** in dit profiel.
+2. Kies in dat Brave-venster Shaman, Normal en een zone. Klik op **Enter**. Zodra `Move to Begin` verschijnt, start de bot de run. Je hoeft de bot voor de volgende zone niet opnieuw te starten.
+3. Je kunt Brave tijdens de run achter andere vensters laten staan en andere apps gebruiken. Laat Brave en het speltabblad open. Druk **Esc** om het spel te pauzeren; de bot wacht dan tot je op **Resume** klikt of opnieuw op **Esc** drukt. De tijdslimiet van 45 minuten loopt tijdens een pauze door.
 4. Houd **F8** ingedrukt om de bot en de bewaker te stoppen. De bot laat dan de ingedrukte toetsen los.
 
 Na een herkende overwinning of nederlaag gaat de bot naar de Armory, trekt nieuw gevonden uitrusting van een hogere tier aan en keert terug naar het hoofdmenu. Legendary krijgt voorrang. De bot beschermt de bestaande vierdelige Earthfury-bonus bij gewone upgrades. De besturing stopt na die run en de bewaker wacht op jouw volgende klik op **Enter**. Hij klikt zelf niet op **Again** of **Enter**.
 
-Bij focusverlies of het wisselen van tabblad laat de bot toetsen los. Als Codex het spel tijdens het spelen bedekt, probeert de bot Brave terug te brengen. Bij een ander venster of een herkende pauze wacht hij tot je het spel weer vooraan zet. Elke run schrijft screenshots en `events.jsonl` naar een eigen map onder `artifacts/runs/`.
+In de achtergrondmodus bestuurt de bot alleen het spel in het aparte Brave-profiel. Hij brengt Brave niet naar voren en gebruikt jouw muis of toetsenbord in andere apps niet. Elke run schrijft screenshots en `events.jsonl` naar een eigen map onder `artifacts/runs/`.
 
-De bot gebruikt de bestaande browser-save en verandert talenten niet. Maak voor een proef zelf een save-export via het spelmenu. `.sav`-bestanden worden niet naar GitHub gepusht.
+Het aparte profiel bewaart zijn eigen browser-save en de bot verandert talenten niet. Maak voor een proef zelf een save-export via het spelmenu. `.sav`-bestanden en het Brave-profiel worden niet naar GitHub gepusht. De oude focusgebonden modus blijft beschikbaar via [start_bot.cmd](start_bot.cmd).
 
 ## Installatie
 
@@ -24,21 +24,27 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-De automatische bewaker starten met een andere tijdslimiet per run:
+De achtergrondbewaker starten met een andere tijdslimiet per run:
+
+```powershell
+.venv\Scripts\python.exe -m bot.watch --background --max-seconds 2700
+```
+
+De oude, focusgebonden bewaker starten:
 
 ```powershell
 .venv\Scripts\python.exe -m bot.watch --max-seconds 2700
 ```
 
-Een al geopende run direct starten kan nog met `.venv\Scripts\python.exe -m bot.run`. Start de bewaker niet twee keer. Een tweede exemplaar meldt dat de bot al wacht of speelt.
+Een al geopende run direct starten kan met `.venv\Scripts\python.exe -m bot.run --background`. Start de bewaker niet twee keer. Een tweede exemplaar meldt dat de bot al wacht of speelt.
 
 Als de bot na een resultaat de Armory niet kon bijwerken, kun je de uitrustingsstap opnieuw uitvoeren vanaf het resultaat, het hoofdmenu of de Armory met `.venv\Scripts\python.exe -m bot.equipment_flow`.
 
 ## Werking en status
 
-De bot leest screenshots van het Brave-venster met OCR op 75% van de schermgrootte. Alle toets- en muisinvoer is aan vensterfocus gebonden. De bot zoekt een bestaand venster met `Azeroth Survivors` en `Brave` in de titel.
+De bot leest screenshots van het speltabblad met OCR op 75% van de schermgrootte. In de achtergrondmodus gaan toets- en muisacties via de lokale Brave-debugverbinding naar dat tabblad, zonder Windows-focus over te nemen. De groene balk bij het portret bepaalt de gezondheid; het paarse getal onderaan is ervaring.
 
-Bij level-ups en schatten krijgen herkende Legendary-kaarten voorrang. Als de bot Healing Wave voor de laatste vrije spreukplek kan leren, kiest hij die boven gewone upgrades. Hij geeft extra gewicht aan `+1 targets`, ook op totems, kortere cooldowns, een groter aanvalsgebied en een langere duur van spreuken en totems. Hij telt ook expliciete bonussen voor schade, genezing, gezondheid en critical strike mee. Zo herkent hij `+18% damage` op Searing Totem en `+9% healing` op Healing Wave. Gewone beschrijvingen zoals `strikes 2 targets` tellen niet als extra doelwit. Bij upgrades telt het verschil tussen de oude en de nieuwe waarde. Zo levert een verandering van −15% naar −24% cooldowns 9 procentpunten winst op. De bot volgt rode kistmarkeringen op de minimap tot 13:00 speeltijd en schakelt daarna over op rondlopen om de laatste bazen te overleven. De gezondheidsmeting komt uit het getal boven de actiebalk, zoals `4/303`. Bij minder dan 40% HP stopt het kistzoeken. Onder 35% HP loopt de bot weg uit een gevecht tot hij tot minstens 55% is hersteld. Bij een level-up met zeer weinig HP krijgt Healing Wave extra gewicht.
+Bij level-ups en schatten krijgen herkende Legendary-kaarten voorrang. Als de bot Healing Wave voor de laatste vrije spreukplek kan leren, kiest hij die boven gewone upgrades. Hij geeft extra gewicht aan `+1 targets`, ook op totems, kortere cooldowns, een groter aanvalsgebied en een langere duur van spreuken en totems. Hij telt ook expliciete bonussen voor schade, genezing, gezondheid en critical strike mee. Zo herkent hij `+18% damage` op Searing Totem en `+9% healing` op Healing Wave. Gewone beschrijvingen zoals `strikes 2 targets` tellen niet als extra doelwit. Bij upgrades telt het verschil tussen de oude en de nieuwe waarde. Zo levert een verandering van −15% naar −24% cooldowns 9 procentpunten winst op. De bot volgt rode kistmarkeringen op de minimap tot 13:00 speeltijd en schakelt daarna over op rondlopen om de laatste bazen te overleven. Bij minder dan 40% HP stopt het kistzoeken. Onder 35% HP loopt de bot weg uit een gevecht tot hij tot minstens 55% is hersteld. Bij een level-up met zeer weinig HP krijgt Healing Wave extra gewicht.
 
 Bij een zichtbare levensbalk van een elite of baas houdt de bot die vijand in focus. Hij loopt in korte bogen om in de buurt te blijven en onderbreekt het zoeken naar kisten. Na een herkende killmelding gaat hij door naar de volgende elite of kist. Als de balk zonder killmelding verdwijnt, wacht hij zes seconden voordat hij verdergaat. Gebouwen en water ontwijken blijft voorgaan. Een elite zonder zichtbare balk kan hij nog niet gericht volgen.
 
@@ -62,6 +68,6 @@ Arathi Basin is de eerste proefzone. Een eerdere run bereikte 16:06 en versloeg 
 
 De volgende poging eindigde na 04:02 door War Stomp. De bot koos tijdens die run onder meer +18% area voor Magma Totem en +15% duration voor Searing Totem. De Armory-controle vond geen upgrades. Er was geen bevestigde waterinloop in die poging, dus het zelfstandig verlaten van de rivier is alleen met opgeslagen beelden en tests gecontroleerd. De voorrang voor Healing Wave op de laatste vrije plek en het filter voor felle gevechtseffecten zijn na afloop toegevoegd.
 
-Een overwinning is nog niet aangetoond. De andere zones vragen afzonderlijke praktijktests. Heroic, de Windows-app en de achtergrondmodus zijn voor later.
+Een overwinning is nog niet aangetoond. De andere zones vragen afzonderlijke praktijktests. Heroic en de Windows-app zijn voor later. De eerste achtergrondproef in Arathi Basin is na 01:11 afgebroken om een fout in de gezondheidsmeting te herstellen. In de tweede proef liep de spelklok van 02:12 naar 02:18 terwijl Verkenner voor Brave stond. Een volledige achtergrondrun moet nog worden getest.
 
-De nieuwe focus op één elite is gecontroleerd met opgeslagen beelden van Rumbling Exile en met tests. De nederlaag op 21 december bij 06:28 wees op een verkeerde HP-meting: de bot las een volle balk terwijl onderaan `4/303` stond. Daardoor zocht hij nog kisten en koos hij bij een latere level-up extra gebied in plaats van kortere Healing Wave-cooldown. De getalsmatige HP-meting herkende na de correctie alle 32 opgeslagen speelbeelden uit die run. De verbeterde keuzes, terugtocht en oranje waarschuwing moeten tijdens een nieuwe live run nog worden bevestigd.
+De nieuwe focus op één elite is gecontroleerd met opgeslagen beelden van Rumbling Exile en met tests. De nederlaag op 21 december bij 06:28 leidde eerst tot een verkeerde interpretatie van `4/303` onderaan: dat is ervaring, geen HP. De proef op 22 december maakte dat zichtbaar doordat de bot zich bij een volle groene balk telkens terugtrok. De bot leest nu de groene levensbalk naast het portret. De verbeterde keuzes, terugtocht en oranje waarschuwing moeten tijdens een nieuwe live run nog worden bevestigd.

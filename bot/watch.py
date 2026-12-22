@@ -13,6 +13,7 @@ import time
 import mss
 import win32api
 
+from bot.cdp import CdpSession, DEFAULT_PROFILE
 from bot.keyboard import VK_F8
 from bot.vision import Vision
 from bot.window import capture_client, enable_dpi_awareness, find_game_window, game_is_foreground
@@ -51,13 +52,14 @@ class EntryGate:
         self.active_frames = 0
 
 
-def wait_for_entry(vision: Vision, *, require_idle_screen: bool = False) -> int | None:
+def wait_for_entry(vision: Vision, *, require_idle_screen: bool = False,
+                   session: CdpSession | None = None) -> int | CdpSession | None:
     """Read the foreground game without clicking, focusing it or pressing keys."""
     gate = EntryGate(require_idle_screen=require_idle_screen)
     with mss.MSS() as grabber:
         while not _stop_requested():
             try:
-                hwnd = find_game_window()
+                hwnd = session if session is not None else find_game_window()
                 if not game_is_foreground(hwnd):
                     gate.reset()
                     time.sleep(.35)
@@ -72,14 +74,18 @@ def wait_for_entry(vision: Vision, *, require_idle_screen: bool = False) -> int 
                     # The child checks focus again before sending input.
                     return hwnd
             except RuntimeError:
+                if session is not None:
+                    raise
                 gate.reset()
             time.sleep(.35)
     return None
 
 
-def play_one_run(max_seconds: int) -> tuple[int, str | None]:
+def play_one_run(max_seconds: int, *, profile: Path | None = None) -> tuple[int, str | None]:
     """Run the existing controller and forward its progress to the console."""
     command = [sys.executable, "-u", "-m", "bot.run", "--max-seconds", str(max_seconds)]
+    if profile is not None:
+        command.extend(("--background", "--profile", str(profile.resolve())))
     outcome: str | None = None
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, encoding="utf-8", errors="replace", bufsize=1) as process:
@@ -95,32 +101,45 @@ def play_one_run(max_seconds: int) -> tuple[int, str | None]:
         return process.wait(), outcome
 
 
-def _run_watcher(max_seconds: int) -> None:
+def _run_watcher(max_seconds: int, *, background: bool = False,
+                 profile: Path = DEFAULT_PROFILE) -> None:
     enable_dpi_awareness()
     vision = Vision()
     require_idle_screen = False
-    print("Wacht in Brave op Enter voor een zone. Houd F8 ingedrukt om te stoppen.", flush=True)
-    while True:
-        hwnd = wait_for_entry(vision, require_idle_screen=require_idle_screen)
-        if hwnd is None:
-            print("Bewaker gestopt met F8.", flush=True)
-            return
-        print(f"Spelrun herkend in Brave ({hwnd}). Bot start.", flush=True)
-        code, outcome = play_one_run(max_seconds)
-        if outcome == "stopped_f8" or _stop_requested():
-            print("Bot en bewaker gestopt met F8.", flush=True)
-            return
-        if code != 0 or outcome is None or outcome == "error":
-            raise SystemExit("De run is onverwacht gestopt. Start de bewaker opnieuw na controle van de fout.")
-        # A normal result has already left the ready screen. After a timeout,
-        # wait for a fresh menu before accepting another ready screen.
-        require_idle_screen = outcome == "timeout"
-        print("Run afgerond. Wacht op jouw volgende Enter.", flush=True)
+    session = CdpSession.connect(profile, launch=True) if background else None
+    try:
+        print("Wacht in achtergrond-Brave op Enter." if background else
+              "Wacht in Brave op Enter voor een zone. Houd F8 ingedrukt om te stoppen.", flush=True)
+        while True:
+            wait_args = {"require_idle_screen": require_idle_screen}
+            if session is not None:
+                wait_args["session"] = session
+            hwnd = wait_for_entry(vision, **wait_args)
+            if hwnd is None:
+                print("Bewaker gestopt met F8.", flush=True)
+                return
+            print("Spelrun herkend in Brave. Bot start.", flush=True)
+            code, outcome = (play_one_run(max_seconds, profile=profile) if background
+                             else play_one_run(max_seconds))
+            if outcome == "stopped_f8" or _stop_requested():
+                print("Bot en bewaker gestopt met F8.", flush=True)
+                return
+            if code != 0 or outcome is None or outcome == "error":
+                raise SystemExit("De run is onverwacht gestopt. Start de bewaker opnieuw na controle van de fout.")
+            # A normal result has already left the ready screen. After a timeout,
+            # wait for a fresh menu before accepting another ready screen.
+            require_idle_screen = outcome == "timeout"
+            print("Run afgerond. Wacht op jouw volgende Enter.", flush=True)
+    finally:
+        if session is not None:
+            session.close()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--max-seconds", type=int, default=45 * 60)
+    parser.add_argument("--background", action="store_true", help="Use a dedicated Brave profile")
+    parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
     args = parser.parse_args()
 
     # A second launcher would otherwise send input to the same Brave tab.
@@ -136,7 +155,7 @@ def main() -> None:
         except OSError:
             raise SystemExit("De bot wacht of speelt al in een ander venster.") from None
         try:
-            _run_watcher(args.max_seconds)
+            _run_watcher(args.max_seconds, background=args.background, profile=args.profile)
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)

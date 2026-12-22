@@ -10,6 +10,7 @@ import time
 import win32api
 import win32con
 
+from bot.cdp import CdpSession
 from bot.window import game_is_foreground
 
 
@@ -68,7 +69,7 @@ def _send_key(vk: int, key_up: bool) -> None:
 
 
 class GameKeyboard:
-    def __init__(self, hwnd: int, stop_event: Event | None = None):
+    def __init__(self, hwnd: int | CdpSession, stop_event: Event | None = None):
         self.hwnd = hwnd
         self.stop_event = stop_event
         self.held: set[int] = set()
@@ -83,12 +84,18 @@ class GameKeyboard:
         if self.stop_requested() or not self._has_focus():
             return
         if vk not in self.held:
-            _send_key(vk, False)
+            if isinstance(self.hwnd, CdpSession):
+                self.hwnd.key(vk, up=False)
+            else:
+                _send_key(vk, False)
             self.held.add(vk)
 
     def release(self, vk: int) -> None:
         if vk in self.held:
-            _send_key(vk, True)
+            if isinstance(self.hwnd, CdpSession):
+                self.hwnd.key(vk, up=True)
+            else:
+                _send_key(vk, True)
             self.held.remove(vk)
 
     def release_all(self) -> None:

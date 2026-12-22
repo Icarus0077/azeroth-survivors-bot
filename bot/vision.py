@@ -54,19 +54,29 @@ def canonical_spell(name: str) -> str:
     return matches[0] if matches else name.lower().strip()
 
 
-def hud_health_fraction(lines: tuple[TextLine, ...]) -> float | None:
-    """Use the current/max HP printed above the action bar when it is legible."""
-    candidates = sorted(
-        (line for line in lines if .43 < line.x < .57 and .925 < line.y < .97),
-        key=lambda line: (abs(line.x - .5) + abs(line.y - .947), -line.confidence),
-    )
-    for line in candidates:
-        match = re.search(r"(?<!\d)(\d{1,5})\s*[.,:]?\s*/\s*(\d{1,5})(?!\d)", line.text)
-        if match:
-            current, maximum = map(int, match.groups())
-            if maximum > 0 and 0 <= current <= maximum:
-                return current / maximum
-    return None
+def hud_health_fraction(image: Image.Image) -> float | None:
+    """Read the green health bar beside the portrait, above the blue mana bar.
+
+    The purple current/max counter at the bottom of the screen is experience,
+    not health. A visible blue mana bar guards against dimmed choice overlays.
+    """
+    rgb = np.asarray(image.convert("RGB")).astype(np.int16)
+    height, width = rgb.shape[:2]
+    left = round(width * 140 / 1727)
+    right = round(width * 307 / 1727)
+    health_rows = rgb[round(height * 172 / 1371):round(height * 179 / 1371), left:right]
+    mana_rows = rgb[round(height * 190 / 1371):round(height * 194 / 1371), left:right]
+    if health_rows.size == 0 or mana_rows.size == 0:
+        return None
+    blue = ((mana_rows[:, :, 2] > 55) &
+            (mana_rows[:, :, 2] > mana_rows[:, :, 0] * 1.3) &
+            (mana_rows[:, :, 2] > mana_rows[:, :, 1] * 1.3))
+    if blue.mean() < .5:
+        return None
+    green = ((health_rows[:, :, 1] > 55) &
+             (health_rows[:, :, 1] > health_rows[:, :, 0] * 1.3) &
+             (health_rows[:, :, 1] > health_rows[:, :, 2] * 1.3))
+    return float(np.median(green.mean(axis=1)))
 
 
 def boss_bar_visible(image: Image.Image) -> bool:
@@ -129,7 +139,7 @@ class Vision:
             state = "treasure"
         elif re.search(r"\bVICTORY\b|\bZONE CLEARED\b|\bYOU WIN\b|\bRUN COMPLETE\b", headline):
             state = "victory"
-        elif "LEFT THE RUN" in headline:
+        elif "LEFT THE RU" in headline:
             state = "left_run"
         elif re.search(r"\bYOU HAVE FALLEN\b|\bDEFEAT\b|\bYOU DIED\b|\bGAME OVER\b|\bRUN FAILED\b|\bYOU HAVE BEEN DEFEATED\b", headline):
             state = "defeat"
@@ -143,7 +153,7 @@ class Vision:
         cards = self._cards(lines) if state in ("level_up", "treasure") else ()
         active = boss_bar_visible(image) if state == "playing" else False
         lines_tuple = tuple(lines)
-        health = hud_health_fraction(lines_tuple) if state == "playing" else None
+        health = hud_health_fraction(image) if state == "playing" else None
         return Observation(state, lines_tuple, cards, health,
                            timer, active, priority_foe_name(tuple(lines)) if active else None)
 

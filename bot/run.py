@@ -11,6 +11,7 @@ import time
 import mss
 
 from bot.buildings import detect_building
+from bot.cdp import CdpSession, DEFAULT_PROFILE
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
@@ -29,9 +30,11 @@ def main() -> None:
     parser.add_argument("--max-seconds", type=int, default=45 * 60, help="Wall-clock guard for one run")
     parser.add_argument("--wait-focus", type=int, default=60)
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts/runs"))
+    parser.add_argument("--background", action="store_true", help="Control a dedicated Brave tab without Windows focus")
+    parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
     args = parser.parse_args()
     enable_dpi_awareness()
-    hwnd = find_game_window()
+    hwnd = CdpSession.connect(args.profile) if args.background else find_game_window()
     run_dir = args.artifacts / datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "events.jsonl"
@@ -63,7 +66,8 @@ def main() -> None:
     last_game_seconds = 0
     last_click = 0.0
     outcome = "timeout"
-    log("start", hwnd=hwnd, directory=str(run_dir.resolve()))
+    log("start", hwnd="background_brave" if isinstance(hwnd, CdpSession) else hwnd,
+        directory=str(run_dir.resolve()))
     try:
         with mss.MSS() as grabber, GameKeyboard(hwnd) as keyboard:
             while time.monotonic() - start < args.max_seconds:
@@ -88,6 +92,8 @@ def main() -> None:
                     image = capture_client(hwnd, grabber)
                 except RuntimeError:
                     keyboard.release_all()
+                    if isinstance(hwnd, CdpSession):
+                        raise
                     time.sleep(0.2)
                     continue
                 observation = vision.observe(image)
@@ -243,6 +249,8 @@ def main() -> None:
         raise
     finally:
         log("end", outcome=outcome, elapsed=round(time.monotonic()-start, 1))
+        if isinstance(hwnd, CdpSession):
+            hwnd.close()
 
 
 if __name__ == "__main__":

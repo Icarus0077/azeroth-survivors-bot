@@ -2,6 +2,8 @@
 
 import unittest
 
+from PIL import Image, ImageDraw
+
 from bot.vision import Card, TextLine, choose_card, choose_treasure, hud_health_fraction
 
 
@@ -131,19 +133,24 @@ class LevelUpTests(unittest.TestCase):
         magma = Card(2, "Magma Totem", "RARE", False, .72, .54)
         lines = (TextLine("-6% cooldown", .28, .61, 1),
                  TextLine("+24% area", .72, .61, 1))
-        self.assertEqual(choose_card((heal, magma), 3 / 324, {"healing wave"}, lines), heal)
+        self.assertEqual(choose_card((heal, magma), .02, {"healing wave"}, lines), heal)
         self.assertEqual(choose_card((heal, magma), .9, {"healing wave"}, lines), magma)
 
 
 class HealthReadingTests(unittest.TestCase):
-    def test_reads_bottom_hud_current_over_max_health(self):
-        lines = (TextLine("1284", .94, .96, 1),
-                 TextLine("4/303", .5, .947, .98),
-                 TextLine("+16", .07, .13, 1))
-        self.assertAlmostEqual(hud_health_fraction(lines), 4 / 303)
-        self.assertEqual(hud_health_fraction((TextLine("0 / 303", .5, .947, 1),)), 0)
-        self.assertAlmostEqual(hud_health_fraction((TextLine("48./50", .5, .947, 1),)), 48 / 50)
+    @staticmethod
+    def hud(fill: float, *, dimmed: bool = False) -> Image.Image:
+        image = Image.new("RGB", (1727, 1371))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((140, 172, 306, 178), fill=(40, 35, 30))
+        if fill > 0:
+            draw.rectangle((140, 172, 140 + round(167 * fill) - 1, 178), fill=(3, 175, 1))
+        draw.rectangle((140, 190, 306, 193), fill=(0, 0, 8 if dimmed else 160))
+        return image
 
-    def test_rejects_unrelated_or_impossible_counts(self):
-        self.assertIsNone(hud_health_fraction((TextLine("4/303", .2, .5, 1),)))
-        self.assertIsNone(hud_health_fraction((TextLine("400/303", .5, .947, 1),)))
+    def test_reads_green_portrait_bar_not_experience_counter(self):
+        self.assertAlmostEqual(hud_health_fraction(self.hud(1)), 1.0)
+        self.assertAlmostEqual(hud_health_fraction(self.hud(.25)), .25, delta=.01)
+
+    def test_dimmed_choice_overlay_has_no_health_reading(self):
+        self.assertIsNone(hud_health_fraction(self.hud(0, dimmed=True)))
