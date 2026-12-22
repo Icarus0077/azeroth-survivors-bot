@@ -20,8 +20,8 @@ class BoundaryTracker:
     stalled_frames: int = 0
 
     def update(self, lines: tuple[TextLine, ...], displacement: float | None,
-               walked_forward: bool) -> bool:
-        """Signal a new warning or repeated forward attempts without progress."""
+               walked_forward: bool, escaping: bool = False) -> bool:
+        """Signal a new warning or an escape step blocked by a corner."""
         count = boundary_warning_count(lines)
         if count:
             self.clear_frames = 0
@@ -32,7 +32,7 @@ class BoundaryTracker:
             if self.clear_frames >= 3:
                 self.max_count = 0
             fresh = False
-        if count and walked_forward and displacement is not None and displacement < .8:
+        if (count or escaping) and walked_forward and displacement is not None and displacement < .8:
             self.stalled_frames += 1
         else:
             self.stalled_frames = 0

@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from bot.boundary import BoundaryTracker, boundary_warning_count
+from bot.hazards import OrangeHazard
 from bot.keyboard import VK
 from bot.minimap import CacheBearing
 from bot.movement import Movement
@@ -42,6 +43,13 @@ class BoundaryTrackerTests(unittest.TestCase):
         self.assertFalse(tracker.update((first,), 2, True))
         self.assertFalse(tracker.update((first, second), 2, True))
 
+    def test_corner_escape_retries_when_forward_steps_make_no_progress(self):
+        tracker = BoundaryTracker()
+        self.assertFalse(tracker.update((), 0, True, escaping=True))
+        self.assertFalse(tracker.update((), 0, True, escaping=True))
+        self.assertTrue(tracker.update((), 0, True, escaping=True))
+        self.assertFalse(tracker.update((), 2, True, escaping=True))
+
 
 class BoundaryMovementTests(unittest.TestCase):
     def setUp(self):
@@ -61,11 +69,14 @@ class BoundaryMovementTests(unittest.TestCase):
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
                                                 boss_due=True), "boundary_inland")
             self.keyboard.hold.assert_called_with(VK["W"])
+            for _ in range(6):
+                self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
+                                                    boss_due=True), "boundary_leave_corner")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
                                                 boss_due=True), "boss_search")
             self.assertEqual(self.movement.boundary_attempts, 1)
 
-    def test_next_boundary_attempt_turns_the_other_way(self):
+    def test_corner_retries_with_same_turn_to_avoid_two_wall_loop(self):
         with patch.object(self.movement, "_wait", return_value=None):
             for signal in (True, False, False):
                 self.movement.step(self.keyboard, signal, self.dry, None)
@@ -73,8 +84,32 @@ class BoundaryMovementTests(unittest.TestCase):
                              "boundary_backtrack")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
                              "boundary_turn")
-            self.keyboard.hold.assert_called_with(VK["A"])
+            self.keyboard.hold.assert_called_with(VK["D"])
+            self.movement._wait.assert_called_with(self.keyboard, .32)
             self.assertEqual(self.movement.boundary_attempts, 2)
+
+    def test_later_separate_edge_recovery_tries_other_direction(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            for signal in (True, False, False):
+                self.movement.step(self.keyboard, signal, self.dry, None)
+            for _ in range(7):
+                self.movement.step(self.keyboard, False, self.dry, None)
+            self.assertEqual(self.movement.step(self.keyboard, True, self.dry, None),
+                             "boundary_backtrack")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
+                             "boundary_turn")
+            self.keyboard.hold.assert_called_with(VK["A"])
+
+    def test_boss_warning_interrupts_corner_escape(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            for signal in (True, False, False):
+                self.movement.step(self.keyboard, signal, self.dry, None)
+            hazard = OrangeHazard(True, underfoot=.5, ring=True)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                orange=hazard), "orange_retrace")
+            self.assertEqual(self.movement.boundary_phase, 4)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
+                             "boundary_leave_corner")
 
     def test_water_still_takes_priority_over_boundary(self):
         water = WaterEstimate(True, .8, .9, .2, .4)

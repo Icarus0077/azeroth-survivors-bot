@@ -18,6 +18,7 @@ class OrangeHazard:
     right: float = 0.0
     near_right: float = 0.0
     ring: bool = False
+    ahead_red: float = 0.0
 
     def safer_turn(self) -> str:
         left_exposure = self.left + self.near_left * 1.5
@@ -38,6 +39,8 @@ def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
     ground = (orange | red_warning).astype(np.uint8)
     # Broad patches are ground attacks; smaller morphology keeps narrow ring outlines.
     broad = cv2.morphologyEx(ground, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    broad_red = cv2.morphologyEx(red_warning.astype(np.uint8), cv2.MORPH_OPEN,
+                                 np.ones((7, 7), np.uint8))
     outline = cv2.morphologyEx(ground, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     height, width = broad.shape
 
@@ -48,6 +51,9 @@ def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
     left = fraction(broad, .20, .40, .42, .68)
     near_left = fraction(broad, .25, .43, .65, .82)
     underfoot = fraction(broad, .43, .57, .65, .82)
+    # Read a red attack path before it reaches the player's feet. Orange here
+    # also occurs on the Shaman's gear and totems, so do not project it ahead.
+    ahead_red = fraction(broad_red, .43, .57, .53, .69)
     right = fraction(broad, .60, .80, .42, .68)
     near_right = fraction(broad, .57, .75, .65, .82)
     ring_left = fraction(outline, .33, .43, .78, .91)
@@ -60,7 +66,8 @@ def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
         near_right = max(near_right, ring_right)
         underfoot = max(underfoot, .35)
     risk = (underfoot >= .27 or near_left >= .55 or near_right >= .55
+            or ahead_red >= .16
             or (underfoot >= .12 and max(near_left, near_right) >= .26)
             or (left >= .25 and near_left >= .08)
             or (right >= .25 and near_right >= .08))
-    return OrangeHazard(risk, left, near_left, underfoot, right, near_right, ring)
+    return OrangeHazard(risk, left, near_left, underfoot, right, near_right, ring, ahead_red)

@@ -23,6 +23,8 @@ class Movement:
         self.boundary_phase = 0
         self.boundary_attempts = 0
         self.boundary_turn = "D"
+        self.boundary_turn_seconds = .62
+        self.boundary_escape_steps = 0
         self.shore_direction: str | None = None
         self.shore_escape_until = float("-inf")
         self.shore_turn_needed = False
@@ -44,6 +46,9 @@ class Movement:
         self.boss_scan_phase = 0
         self.orange_phase: str | None = None
         self.orange_phase_at = float("-inf")
+        self.orange_direction = "D"
+        self.orange_last_exposure = 0.0
+        self.orange_clear_frames = 0
         self.retreating = False
         self.retreat_turn_at = float("-inf")
 
@@ -118,11 +123,11 @@ class Movement:
              boss_visible: bool = False, orange: OrangeHazard = OrangeHazard(),
              health: float | None = None) -> str:
         now = time.monotonic()
-        if (boundary_message and self.boundary_phase == 0 and not
+        if (boundary_message and self.boundary_phase in (0, 4) and not
                 (building.inside or building.turn_away or water.risk or water.surrounded
                  or self.river.active or inland is not None or self.shore_direction is not None)):
             self.boundary_pending = True
-        if self.orange_phase is not None and now - self.orange_phase_at > 4:
+        if self.orange_phase is not None and not orange.risk and now - self.orange_phase_at > 4:
             self.orange_phase = None
         if building.inside:
             self.boundary_pending = False
@@ -216,21 +221,50 @@ class Movement:
         self.shore_direction = None
         if orange.risk:
             new_hazard = self.orange_phase is None
-            self.orange_phase = "escape"
+            exposure = max(orange.underfoot, orange.near_left, orange.near_right, orange.ahead_red)
+            worsened = self.orange_phase == "escape" and exposure > self.orange_last_exposure + .18
+            self.orange_last_exposure = exposure
+            self.orange_clear_frames = 0
             self.orange_phase_at = now
             self.cache_best_distance = float("inf")
             if new_hazard and walked_forward and orange.underfoot >= .27:
+                self.orange_direction = orange.safer_turn()
+                self.orange_phase = "backtracked"
                 return self._pulse(keyboard, "S", .35, "orange_retrace")
+            if new_hazard or self.orange_phase == "backtracked" or worsened:
+                self.orange_direction = orange.safer_turn()
+                self.orange_phase = "escape"
+                self.walked_forward = True
+                return self._moving_pulse(keyboard, self.orange_direction, .35, "orange_evade")
+            self.orange_phase = "escape"
             self.walked_forward = True
-            return self._pulse(keyboard, ("W", orange.safer_turn()), .42, "orange_evade")
+            return self._moving_pulse(keyboard, None, .45, "orange_escape")
         if self.orange_phase is not None:
-            self.orange_phase = None
-        if self.boundary_pending and self.boundary_phase == 0:
+            if self.boundary_pending or self.boundary_phase:
+                self.orange_phase = None
+            else:
+                self.orange_clear_frames += 1
+                if self.orange_clear_frames <= 2:
+                    self.walked_forward = True
+                    if self.orange_phase == "backtracked":
+                        self.orange_phase = "escape"
+                        return self._moving_pulse(keyboard, self.orange_direction, .35, "orange_evade")
+                    return self._moving_pulse(keyboard, None, .4, "orange_clear")
+                self.orange_phase = None
+        if self.boundary_pending and self.boundary_phase in (0, 4):
+            corner = self.boundary_phase == 4
             self.boundary_pending = False
             self.boundary_attempts += 1
-            self.boundary_turn = "D" if self.boundary_attempts % 2 else "A"
+            if corner:
+                # Keep rotating around the corner. Reversing the turn here
+                # points back at the first wall and creates a two-wall loop.
+                self.boundary_turn_seconds = .32
+            else:
+                self.boundary_turn = "D" if self.boundary_attempts % 2 else "A"
+                self.boundary_turn_seconds = .62
+            self.boundary_escape_steps = 6
             self.boundary_phase = 1
-            self.avoid_cache_until = max(self.avoid_cache_until, now + 12)
+            self.avoid_cache_until = max(self.avoid_cache_until, now + 20)
             self.cache_best_distance = float("inf")
             self.roam_phase = 1
             self.roam_phase_since = now
@@ -239,11 +273,20 @@ class Movement:
             return self._pulse(keyboard, "S", .55, "boundary_backtrack")
         if self.boundary_phase == 2:
             self.boundary_phase = 3
-            return self._pulse(keyboard, self.boundary_turn, .62, "boundary_turn")
+            return self._pulse(keyboard, self.boundary_turn, self.boundary_turn_seconds,
+                               "boundary_turn")
         if self.boundary_phase == 3:
-            self.boundary_phase = 0
+            self.boundary_phase = 4
             self.walked_forward = True
             return self._moving_pulse(keyboard, None, .55, "boundary_inland")
+        if self.boundary_phase == 4:
+            if self.boundary_escape_steps:
+                self.boundary_escape_steps -= 1
+                self.walked_forward = True
+                return self._moving_pulse(keyboard, None, .55, "boundary_leave_corner")
+            self.boundary_phase = 0
+            self.avoid_cache_until = max(self.avoid_cache_until, now + 20)
+            self.roam_phase_since = now
         if health is not None and health >= .55:
             self.retreating = False
         elif health is not None and health < .35:

@@ -70,6 +70,7 @@ def main() -> None:
     last_health: float | None = None
     last_game_seconds = 0
     previous_terrain = None
+    fast_dodge_armed = True
     cache_budget = CacheBudget()
     last_cache_affordable: bool | None = None
     last_click = 0.0
@@ -112,6 +113,29 @@ def main() -> None:
                 # as the current frame shows an unsafe path.
                 if orange.risk or water.risk or water.surrounded or building.inside or building.turn_away:
                     keyboard.release(VK["W"])
+                # Boss ground warnings can resolve while OCR is still reading
+                # the screen. Dodge one frame immediately, then require a full
+                # observation before another fast dodge so menus stay readable.
+                if (fast_dodge_armed and last_state == "playing" and orange.risk
+                        and not (water.risk or water.surrounded or movement.river.active
+                                 or movement.shore_direction is not None
+                                 or building.inside or building.turn_away)):
+                    fast_dodge_armed = False
+                    quick_result = movement.step(keyboard, False, water, None, building,
+                                                 orange=orange, health=last_health)
+                    log("orange_avoidance", action=quick_result, fast=True,
+                        timer=None if not last_game_seconds else
+                        f"{last_game_seconds // 60:02d}:{last_game_seconds % 60:02d}",
+                        zone=boss_route.zone, boss=boss_route.target if boss_route.due else None,
+                        ring=orange.ring, ahead_red=round(orange.ahead_red, 2),
+                        left=round(orange.left, 2), near_left=round(orange.near_left, 2),
+                        underfoot=round(orange.underfoot, 2), right=round(orange.right, 2),
+                        near_right=round(orange.near_right, 2))
+                    if quick_result == "stop":
+                        outcome = "stopped_f8"
+                        break
+                    continue
+                fast_dodge_armed = True
                 observation = vision.observe(image)
                 if observation.state != "playing":
                     previous_terrain = None
@@ -233,7 +257,11 @@ def main() -> None:
                 displacement = map_displacement(previous_terrain, terrain)
                 previous_terrain = terrain
                 boundary = boundary_tracker.update(observation.lines, displacement,
-                                                   movement.walked_forward)
+                                                   movement.walked_forward,
+                                                   escaping=(movement.boundary_phase == 4
+                                                             and not (orange.risk or movement.orange_escaping
+                                                                      or water.risk or water.surrounded
+                                                                      or building.inside or building.turn_away)))
                 boundary_count = boundary_warning_count(observation.lines)
                 if boundary:
                     log("boundary_warning", timer=observation.timer, zone=boss_route.zone,
@@ -287,6 +315,7 @@ def main() -> None:
                     log("orange_avoidance", action=movement_result, timer=observation.timer,
                         zone=boss_route.zone, boss=boss_route.target if boss_route.due else None,
                         ring=orange.ring,
+                        ahead_red=round(orange.ahead_red, 2),
                         left=round(orange.left, 2), near_left=round(orange.near_left, 2),
                         underfoot=round(orange.underfoot, 2), right=round(orange.right, 2),
                         near_right=round(orange.near_right, 2))
