@@ -3,11 +3,11 @@
 import base64
 from io import BytesIO
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from PIL import Image
 
-from bot.cdp import CdpSession, CHROME_TOP, VIEW_HEIGHT, VIEW_WIDTH
+from bot.cdp import CdpSession, CHROME_TOP, VIEW_HEIGHT, VIEW_WIDTH, _endpoint
 from bot.keyboard import GameKeyboard, VK
 from bot.mouse import click_client, move_client
 from bot.watch import wait_for_entry
@@ -28,6 +28,33 @@ def session_stub() -> CdpSession:
 
 
 class BackgroundInputTests(unittest.TestCase):
+    def test_selects_the_visible_game_tab_when_brave_restores_duplicates(self):
+        profile = MagicMock()
+        profile.__truediv__.return_value.read_text.return_value = "9222\n/devtools/browser/known"
+        pages = [
+            {"type": "page", "url": "https://wow.aethus.pl/",
+             "webSocketDebuggerUrl": f"ws://127.0.0.1:9222/devtools/page/{index}"}
+            for index in range(3)
+        ]
+        version = {"webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/browser/known"}
+        with patch("bot.cdp._devtools_json", side_effect=[version, pages]), \
+                patch("bot.cdp._tab_visibility", side_effect=["hidden", "visible", "hidden"]):
+            self.assertEqual(_endpoint(profile), pages[1]["webSocketDebuggerUrl"])
+
+    def test_ambiguous_restored_tabs_fail_without_choosing_a_run(self):
+        profile = MagicMock()
+        profile.__truediv__.return_value.read_text.return_value = "9222\n/devtools/browser/known"
+        pages = [
+            {"type": "page", "url": "https://wow.aethus.pl/",
+             "webSocketDebuggerUrl": f"ws://127.0.0.1:9222/devtools/page/{index}"}
+            for index in range(3)
+        ]
+        version = {"webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/browser/known"}
+        with patch("bot.cdp._devtools_json", side_effect=[version, pages]), \
+                patch("bot.cdp._tab_visibility", return_value="hidden"):
+            with self.assertRaisesRegex(RuntimeError, "Activeer het gewenste tabblad"):
+                _endpoint(profile)
+
     def test_keys_and_mouse_go_to_tab_without_windows_focus(self):
         session = session_stub()
         with patch("bot.window.win32gui.GetForegroundWindow", return_value=0):

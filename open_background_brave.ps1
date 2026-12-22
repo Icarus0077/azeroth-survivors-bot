@@ -20,53 +20,65 @@ function Get-GameTabCount {
 }
 
 $tabCount = Get-GameTabCount
-if ($tabCount -eq 1) {
-    Write-Host 'Het Brave-speltabblad staat al open.'
-    exit 0
-}
-if ($null -ne $tabCount -and $tabCount -gt 1) {
-    Write-Error 'Er staan meerdere speltabbladen in het botprofiel open. Sluit de extra tabbladen.'
-    exit 1
-}
-
-$brave = $null
-foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-    if (-not $root) { continue }
-    $candidate = Join-Path $root 'BraveSoftware\Brave-Browser\Application\brave.exe'
-    if (Test-Path -LiteralPath $candidate) {
-        $brave = $candidate
-        break
+if ($null -eq $tabCount -or $tabCount -eq 0) {
+    $brave = $null
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (-not $root) { continue }
+        $candidate = Join-Path $root 'BraveSoftware\Brave-Browser\Application\brave.exe'
+        if (Test-Path -LiteralPath $candidate) {
+            $brave = $candidate
+            break
+        }
     }
-}
-if (-not $brave) {
-    Write-Error 'Brave is niet gevonden in Program Files.'
-    exit 1
-}
-
-$arguments = @("--user-data-dir=`"$profilePath`"", '--new-window')
-if ($null -eq $tabCount) {
-    $arguments += @('--remote-debugging-port=0', '--no-first-run',
-                    '--no-default-browser-check', '--disable-background-timer-throttling',
-                    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-                    '--window-size=1727,1371')
-}
-$arguments += $gameUrl
-Write-Host 'Brave wordt met Azeroth Survivors geopend...'
-Start-Process -FilePath $brave -ArgumentList $arguments
-
-$deadline = (Get-Date).AddSeconds(45)
-do {
-    Start-Sleep -Milliseconds 500
-    $tabCount = Get-GameTabCount
-    if ($tabCount -eq 1) {
-        Write-Host 'Brave en de spelpagina zijn klaar.'
-        exit 0
-    }
-    if ($null -ne $tabCount -and $tabCount -gt 1) {
-        Write-Error 'Er staan meerdere speltabbladen in het botprofiel open. Sluit de extra tabbladen.'
+    if (-not $brave) {
+        Write-Error 'Brave is niet gevonden in Program Files.'
         exit 1
     }
-} while ((Get-Date) -lt $deadline)
+}
 
-Write-Error 'Brave opende het speltabblad niet binnen 45 seconden. Python is niet gestart.'
-exit 1
+if ($null -eq $tabCount) {
+    # Let Brave restore its previous tabs before adding a new game tab.
+    $arguments = @("--user-data-dir=`"$profilePath`"", '--new-window',
+                   '--remote-debugging-port=0', '--no-first-run',
+                   '--no-default-browser-check', '--disable-background-timer-throttling',
+                   '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+                   '--window-size=1727,1371', 'about:blank')
+    Write-Host 'Brave wordt gestart; bestaande tabbladen worden eerst hersteld...'
+    Start-Process -FilePath $brave -ArgumentList $arguments
+    $deadline = (Get-Date).AddSeconds(45)
+    do {
+        Start-Sleep -Milliseconds 500
+        $tabCount = Get-GameTabCount
+    } while ($null -eq $tabCount -and (Get-Date) -lt $deadline)
+}
+
+if ($null -eq $tabCount) {
+    Write-Error 'Het Brave-profiel werd niet bereikbaar. Python is niet gestart.'
+    exit 1
+}
+
+# The first page may appear before Brave finishes session restoration.
+Start-Sleep -Seconds 3
+$tabCount = Get-GameTabCount
+if ($null -eq $tabCount) {
+    Write-Error 'Het Brave-profiel is niet meer bereikbaar. Python is niet gestart.'
+    exit 1
+}
+
+if ($tabCount -eq 0) {
+    Write-Host 'Het speltabblad wordt in Brave geopend...'
+    Start-Process -FilePath $brave -ArgumentList @("--user-data-dir=`"$profilePath`"",
+                                                    '--new-window', $gameUrl)
+    $deadline = (Get-Date).AddSeconds(45)
+    do {
+        Start-Sleep -Milliseconds 500
+        $tabCount = Get-GameTabCount
+    } while (($null -eq $tabCount -or $tabCount -eq 0) -and (Get-Date) -lt $deadline)
+}
+
+if ($null -eq $tabCount -or $tabCount -eq 0) {
+    Write-Error 'Brave opende het speltabblad niet binnen 45 seconden. Python is niet gestart.'
+    exit 1
+}
+
+Write-Host "$tabCount Brave-speltabblad(en) gevonden. Nu start de Python-bewaker."

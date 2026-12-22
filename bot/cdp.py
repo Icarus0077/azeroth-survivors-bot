@@ -129,9 +129,37 @@ def _endpoint(profile: Path) -> str:
         raise ConnectionError("DevTools port belongs to another Brave process")
     tabs = _devtools_json(port, "/json/list")
     pages = [tab for tab in tabs if tab.get("type") == "page" and tab.get("url", "").startswith(GAME_URL)]
-    if len(pages) != 1:
-        raise RuntimeError(f"Expected one game tab in background Brave, found {len(pages)}")
-    return pages[0]["webSocketDebuggerUrl"]
+    if len(pages) == 1:
+        return pages[0]["webSocketDebuggerUrl"]
+    if not pages:
+        raise RuntimeError("Geen Azeroth Survivors-tabblad gevonden in achtergrond-Brave")
+    visible = [tab for tab in pages if _tab_visibility(tab) == "visible"]
+    if len(visible) == 1:
+        return visible[0]["webSocketDebuggerUrl"]
+    raise RuntimeError(
+        f"{len(pages)} speltabbladen gevonden. Activeer het gewenste tabblad in Brave "
+        "of sluit de extra speltabbladen en start de bewaker opnieuw.")
+
+
+def _tab_visibility(tab: dict) -> str | None:
+    """Probe a page without activating it or changing desktop focus."""
+    connection = None
+    try:
+        connection = _WebSocket(tab["webSocketDebuggerUrl"])
+        connection.sock.settimeout(2)
+        connection.send(json.dumps({
+            "id": 1, "method": "Runtime.evaluate",
+            "params": {"expression": "document.visibilityState", "returnByValue": True},
+        }))
+        while True:
+            response = json.loads(connection.receive())
+            if response.get("id") == 1:
+                return response.get("result", {}).get("result", {}).get("value")
+    except (OSError, ConnectionError, KeyError, ValueError):
+        return None
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 def _devtools_json(port: int, path: str) -> dict | list:
