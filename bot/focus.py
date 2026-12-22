@@ -17,12 +17,13 @@ class FoeFocus:
     def active(self) -> bool:
         return self.name is not None
 
-    def update(self, *, visible: bool, name: str | None, messages: Iterable[str], now: float) -> str | None:
+    def update(self, *, visible: bool, name: str | None, messages: Iterable[str],
+               now: float, allow_new: bool = True) -> str | None:
         """Return a transition; brief bar loss never immediately changes targets."""
         name = name.strip() if name else None
         messages = tuple(messages)
         if self.name is None:
-            if not visible:
+            if not visible or not allow_new:
                 return None
             self.name = name or "visible foe"
             self.last_seen = now
@@ -49,6 +50,10 @@ class FoeFocus:
         if now - self.last_seen < self.grace_seconds:
             return None
         if visible:
+            if not allow_new:
+                self.name = None
+                self.slain_notice_visible = False
+                return "cache"
             self.name = name or "visible foe"
             self.last_seen = now
             self.slain_notice_visible = self.name != "visible foe" and any(

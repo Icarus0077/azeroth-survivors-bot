@@ -38,6 +38,31 @@ class FoeFocusTests(unittest.TestCase):
         self.assertEqual(focus.update(visible=False, name=None, messages=(), now=7), "lost")
         self.assertFalse(focus.active)
 
+    def test_finishes_current_elite_then_leaves_next_one_for_a_cache(self):
+        focus = FoeFocus()
+        self.assertEqual(focus.update(visible=True, name="Gordunni Brute", messages=(),
+                                      now=0), "engaged")
+        self.assertIsNone(focus.update(visible=True, name="Gordunni Brute", messages=(),
+                                       now=2, allow_new=False))
+        self.assertTrue(focus.active)
+        self.assertEqual(focus.update(visible=False, name=None,
+                                      messages=("Gordunni Brute is slain!",),
+                                      now=3, allow_new=False), "slain")
+        self.assertIsNone(focus.update(visible=True, name="Warpwood Treant", messages=(),
+                                       now=4, allow_new=False))
+        self.assertFalse(focus.active)
+        self.assertEqual(focus.update(visible=True, name="Warpwood Treant", messages=(),
+                                      now=5, allow_new=True), "engaged")
+
+    def test_stale_elite_bar_yields_to_an_affordable_cache(self):
+        focus = FoeFocus()
+        focus.update(visible=True, name="Gordunni Brute", messages=(), now=0)
+        self.assertIsNone(focus.update(visible=True, name="Warpwood Treant", messages=(),
+                                       now=3, allow_new=False))
+        self.assertEqual(focus.update(visible=True, name="Warpwood Treant", messages=(),
+                                      now=7, allow_new=False), "cache")
+        self.assertFalse(focus.active)
+
     def test_name_comes_from_health_bar_not_chat_or_timer(self):
         lines = (TextLine("07:49", .5, .10, 1),
                  TextLine("next boss in 03:10", .5, .13, 1),

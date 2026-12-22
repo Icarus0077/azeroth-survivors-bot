@@ -262,11 +262,18 @@ def main() -> None:
                     time.sleep(.1)
                     continue
 
+                # Resolve an affordable chest before starting a new elite
+                # fight. A target already engaged remains locked until slain
+                # or lost, and a due boss still takes precedence.
+                cache = (find_cache(image) if cache_budget.affordable(now)
+                         and (last_health is None or last_health >= .4) else None)
+                prefer_cache = (cache is not None and now > movement.avoid_cache_until
+                                and not boss_route.due)
                 previous_foe = foe_focus.name
                 focus_event = foe_focus.update(
                     visible=observation.boss_active, name=observation.priority_name,
                     messages=(line.text for line in observation.lines if line.x < .6 and line.y > .7),
-                    now=now)
+                    now=now, allow_new=not prefer_cache)
                 if focus_event:
                     log("foe_focus", event=focus_event, target=foe_focus.name or previous_foe,
                         timer=observation.timer)
@@ -304,11 +311,8 @@ def main() -> None:
                 if water_stall:
                     log("bank_stall", timer=observation.timer, zone=boss_route.zone,
                         displacement=round(displacement, 1))
-                # The Gold >= cache rule is identical in every zone. Keep the
-                # target visible to movement; its terrain, danger and boss
-                # branches decide when it is safe to pursue the chest.
-                cache = (find_cache(image) if cache_budget.affordable(now)
-                         and (last_health is None or last_health >= .4) else None)
+                # The Gold >= cache rule is identical in every zone. Terrain,
+                # danger and boss branches still decide when pursuit is safe.
                 was_inside = movement.inside
                 movement_result = movement.step(keyboard, boundary, water, cache, building, inland, terrain,
                                                 focus_enemy=(foe_focus.active and not boss_route.due)
