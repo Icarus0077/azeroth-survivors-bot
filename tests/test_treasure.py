@@ -101,7 +101,7 @@ class TreasureTests(unittest.TestCase):
 class LevelUpTests(unittest.TestCase):
     cards = (Card(1, "Magma Totem", "COMMON", False, .28, .54),
              Card(2, "Healing Wave", "UNCOMMON", False, .50, .54),
-             Card(3, "Lightning Bolt", "COMMON", False, .72, .54))
+             Card(3, "Chain Lightning", "COMMON", False, .72, .54))
 
     def pick(self, area, cooldown, healing="+5% healing"):
         lines = (TextLine(area, .28, .61, 1), TextLine(healing, .50, .61, 1),
@@ -119,20 +119,20 @@ class LevelUpTests(unittest.TestCase):
             self.assertEqual(choose_card(cards[offset:], 1,
                                          {spell.lower() for spell in expected}, ()).name, name)
 
-    def test_prefers_faster_lightning_bolt(self):
-        self.assertEqual(self.pick("+12% area", "-13% cooldown"), "Lightning Bolt")
+    def test_prefers_faster_chain_lightning(self):
+        self.assertEqual(self.pick("+12% area", "-13% cooldown"), "Chain Lightning")
 
     def test_totem_duration_is_an_upgrade_but_base_duration_is_not(self):
         self.assertEqual(self.pick("+ 22% duration", "-5% cooldown"), "Magma Totem")
         self.assertEqual(self.pick("Lasts for 21 sec.", "-5% cooldown", healing=""), "Magma Totem")
-        self.assertEqual(self.pick("-15% duration", "-7% cooldown", healing=""), "Lightning Bolt")
+        self.assertEqual(self.pick("-15% duration", "-7% cooldown", healing=""), "Chain Lightning")
 
     def test_duration_and_cooldown_stack_on_one_card(self):
         self.assertEqual(self.pick("+15% duration -7% cooldown", "-10% cooldown"), "Magma Totem")
 
     def test_extra_target_beats_moderate_area_or_damage(self):
-        self.assertEqual(self.pick("+18% area", "+1 targets"), "Lightning Bolt")
-        self.assertEqual(self.pick("+34% damage", "+ 1 target"), "Lightning Bolt")
+        self.assertEqual(self.pick("+18% area", "+1 targets"), "Chain Lightning")
+        self.assertEqual(self.pick("+34% damage", "+ 1 target"), "Chain Lightning")
         self.assertEqual(self.pick("+18% area", "strikes 2 targets"), "Magma Totem")
 
     def test_extra_target_applies_to_totems(self):
@@ -143,7 +143,7 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((totem, chain), .9, set(), lines), totem)
 
     def test_damage_and_healing_upgrades_count(self):
-        self.assertEqual(self.pick("+10% area", "+60% damage"), "Lightning Bolt")
+        self.assertEqual(self.pick("+10% area", "+60% damage"), "Chain Lightning")
         heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
         bolt = Card(2, "Lightning Bolt", "COMMON", False, .72, .54)
         lines = (TextLine("+9% healing", .28, .61, 1),
@@ -168,7 +168,7 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((heal, legendary), .75, set(), lines), legendary)
 
     def test_legendary_stays_ahead_of_extra_targets(self):
-        targets = Card(1, "Lightning Bolt", "EPIC", False, .28, .54)
+        targets = Card(1, "Chain Lightning", "EPIC", False, .28, .54)
         legendary = Card(2, "Magma Totem", "LEGENDARY", False, .72, .54)
         lines = (TextLine("+2 targets", .28, .61, 1),
                  TextLine("+5% damage", .72, .61, 1))
@@ -181,6 +181,15 @@ class LevelUpTests(unittest.TestCase):
                  TextLine("+24% area", .72, .61, 1))
         self.assertEqual(choose_card((heal, magma), .02, {"healing wave"}, lines), heal)
         self.assertEqual(choose_card((heal, magma), .9, {"healing wave"}, lines), magma)
+
+    def test_skips_lightning_bolt_even_with_legendary_or_extra_target(self):
+        bolt = Card(1, "Lightning Bolt", "LEGENDARY", False, .28, .54)
+        lines = (TextLine("+2 targets", .28, .61, 1),)
+        for spell in ("Magma Totem", "Healing Wave", "Frost Shock", "Searing Totem"):
+            requested = Card(2, spell, "COMMON", False, .72, .54)
+            self.assertEqual(choose_card((bolt, requested), .9, set(), lines), requested)
+        other = Card(2, "Earth Shock", "COMMON", False, .72, .54)
+        self.assertEqual(choose_card((bolt, other), .9, set(), lines), bolt)
 
 
 class HealthReadingTests(unittest.TestCase):

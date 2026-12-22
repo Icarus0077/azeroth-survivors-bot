@@ -11,6 +11,7 @@ import time
 import mss
 
 from bot.buildings import detect_building
+from bot.bosses import BossRoute
 from bot.cdp import CdpSession, DEFAULT_PROFILE
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
@@ -49,6 +50,7 @@ def main() -> None:
     vision = Vision()
     movement = Movement(hwnd)
     foe_focus = FoeFocus()
+    boss_route = BossRoute()
     activate_game_window(hwnd)
     deadline = time.monotonic() + args.wait_focus
     while not game_is_foreground(hwnd) and time.monotonic() < deadline:
@@ -104,6 +106,13 @@ def main() -> None:
                     minute, second = observation.timer.split(":")
                     if minute.isdigit() and second.isdigit():
                         last_game_seconds = int(minute) * 60 + int(second)
+                boss_events = boss_route.update(
+                    lines=observation.lines, seconds=last_game_seconds,
+                    bar_visible=observation.boss_active,
+                    bar_name=observation.priority_name)
+                for event in boss_events:
+                    log("boss_route", event=event.kind, zone=boss_route.zone,
+                        boss=event.boss, number=event.number, timer=observation.timer)
                 if observation.state == "occluded":
                     keyboard.release_all()
                     if last_state == "pause_menu":
@@ -168,7 +177,12 @@ def main() -> None:
                     movement.walked_forward = True
                     time.sleep(0.2)
                     continue
-                if observation.timer is None and observation.health is None:
+                # Combat effects can briefly hide both the clock and health bar.
+                # Keep moving if another HUD label still confirms active play.
+                hud_visible = any(line.y < .17 and (
+                    "next boss in" in line.text.casefold()
+                    or line.text.casefold().startswith("kills ")) for line in observation.lines)
+                if observation.timer is None and observation.health is None and not hud_visible:
                     keyboard.release_all()
                     time.sleep(.1)
                     continue
@@ -192,12 +206,16 @@ def main() -> None:
                 terrain = map_texture(image) if water.surrounded or escaping else None
                 cache = None if (building.inside or building.turn_away or water.risk or escaping or inland is not None or
                                  orange.risk or movement.orange_escaping or
-                                 last_game_seconds >= 13 * 60 or foe_focus.active or
+                                 last_game_seconds >= 13 * 60 or foe_focus.active or boss_route.due or
                                  movement.retreating or
                                  (last_health is not None and last_health < 0.4)) else find_cache(image)
                 was_inside = movement.inside
                 movement_result = movement.step(keyboard, boundary, water, cache, building, inland, terrain,
-                                                focus_enemy=foe_focus.active, orange=orange,
+                                                focus_enemy=(foe_focus.active and not boss_route.due)
+                                                or boss_route.visible(observation.boss_active, observation.priority_name),
+                                                boss_due=boss_route.due,
+                                                boss_visible=boss_route.visible(observation.boss_active, observation.priority_name),
+                                                orange=orange,
                                                 health=last_health)
                 if movement_result == "stop":
                     outcome = "stopped_f8"
@@ -219,6 +237,9 @@ def main() -> None:
                         image.save(run_dir / f"building-{int(now-start):04d}.png")
                 if movement_result == "boundary_recovery":
                     log("boundary_recovery", timer=observation.timer, health=observation.health)
+                if movement_result == "boss_search":
+                    log("boss_search", timer=observation.timer, boss=boss_route.target,
+                        number=boss_route.target_number, seen=boss_route.seen)
                 if movement_result in ("water_avoidance", "water_retrace", "shore_climb"):
                     log(movement_result, timer=observation.timer, health=observation.health,
                         surrounded=water.surrounded,

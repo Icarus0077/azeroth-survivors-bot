@@ -38,6 +38,7 @@ class Movement:
         self.river = RiverEscape()
         self.foe_active = False
         self.foe_phase = 0
+        self.boss_scan_phase = 0
         self.orange_phase: str | None = None
         self.orange_phase_at = float("-inf")
         self.retreating = False
@@ -94,7 +95,8 @@ class Movement:
     def step(self, keyboard: GameKeyboard, boundary_message: bool, water: WaterEstimate,
              cache: CacheBearing | None, building: BuildingEstimate = BuildingEstimate(),
              inland: float | None = None, terrain: np.ndarray | None = None,
-             focus_enemy: bool = False, orange: OrangeHazard = OrangeHazard(),
+             focus_enemy: bool = False, boss_due: bool = False,
+             boss_visible: bool = False, orange: OrangeHazard = OrangeHazard(),
              health: float | None = None) -> str:
         now = time.monotonic()
         if self.orange_phase is not None and now - self.orange_phase_at > 4:
@@ -218,10 +220,23 @@ class Movement:
                 return self._pulse(keyboard, orange.safer_turn(), .55, "critical_retreat_turn")
             self.walked_forward = True
             return self._pulse(keyboard, "W", .55, "critical_retreat_move")
+        if boss_due and not boss_visible:
+            # The boss can leave the nameplate while another elite is nearby.
+            # Scan a small area instead of following loot or that elite away.
+            self.foe_active = True
+            self.cache_best_distance = float("inf")
+            self.roam_phase_since = now
+            phase = self.boss_scan_phase
+            self.boss_scan_phase = (phase + 1) % 5
+            if phase in (1, 3):
+                self.walked_forward = True
+                return self._pulse(keyboard, "W", .26, "boss_search")
+            return self._pulse(keyboard, "D", .36, "boss_search")
         if focus_enemy:
             # Auto-cast spells favor elites and bosses. Orbit nearby instead
             # of running after loot or walking straight out of spell range.
             self.foe_active = True
+            self.boss_scan_phase = 0
             self.cache_best_distance = float("inf")
             self.roam_phase_since = time.monotonic()
             phase = self.foe_phase

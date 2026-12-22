@@ -271,6 +271,9 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
             points -= 20
         return points
 
+    preferred = {"magma totem", "healing wave", "frost shock", "searing totem"}
+    if any(canonical_spell(card.name) in preferred for card in cards):
+        cards = tuple(card for card in cards if canonical_spell(card.name) != "lightning bolt")
     legendary = [card for card in cards if card.rarity == "LEGENDARY" and card.name != "UNKNOWN"]
     if legendary:
         return max(legendary, key=score)

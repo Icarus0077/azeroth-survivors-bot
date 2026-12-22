@@ -1,0 +1,137 @@
+"""Boss order, kill confirmation, and the movement used while searching."""
+
+import unittest
+from unittest.mock import Mock, patch
+
+from bot.bosses import BossRoute, ZONE_BOSSES
+from bot.buildings import BuildingEstimate
+from bot.keyboard import VK
+from bot.minimap import CacheBearing
+from bot.movement import Movement
+from bot.terrain import WaterEstimate
+from bot.vision import TextLine
+
+
+def line(text: str, x: float = .5, y: float = .34) -> TextLine:
+    return TextLine(text, x, y, 1)
+
+
+class BossRouteTests(unittest.TestCase):
+    def test_all_thirteen_zones_have_four_item_bosses_and_a_final(self):
+        self.assertEqual(len(ZONE_BOSSES), 13)
+        for schedule in ZONE_BOSSES.values():
+            self.assertEqual(len(schedule), 5)
+            self.assertEqual(tuple(sorted(t for t, _ in schedule)), tuple(t for t, _ in schedule))
+
+    def test_ready_screen_identifies_zone_and_clock_activates_first_boss(self):
+        route = BossRoute()
+        events = route.update(lines=(line("Arethixm enters Arathi Basin. Move to begin.", .17, .87),),
+                              seconds=0, bar_visible=False, bar_name=None)
+        self.assertEqual(route.zone, "Arathi Basin")
+        self.assertEqual([(event.kind, event.boss) for event in events], [("zone", "Kovork")])
+        self.assertFalse(route.due)
+        self.assertEqual(route.update(lines=(), seconds=239, bar_visible=False, bar_name=None), ())
+        self.assertFalse(route.due)
+        events = route.update(lines=(), seconds=240, bar_visible=True, bar_name="Kovork")
+        self.assertEqual([event.kind for event in events], ["due", "engaged"])
+        self.assertTrue(route.due)
+        self.assertTrue(route.visible(True, "Kovork"))
+
+    def test_wrong_elite_and_missing_bar_do_not_skip_the_boss(self):
+        route = BossRoute(zone="Arathi Basin")
+        route.update(lines=(), seconds=240, bar_visible=True, bar_name="Kovork")
+        for second in (245, 255, 420, 470):
+            route.update(lines=(line("Rumbling Exile is slain!"),), seconds=second,
+                         bar_visible=True, bar_name="Rumbling Exile")
+            self.assertEqual(route.current, "Kovork")
+            self.assertTrue(route.due)
+            self.assertFalse(route.visible(True, "Rumbling Exile"))
+
+    def test_central_defeat_notice_advances_to_next_timed_boss(self):
+        route = BossRoute(zone="Arathi Basin")
+        route.update(lines=(), seconds=240, bar_visible=True, bar_name="Kovork")
+        events = route.update(lines=(line("Kovork is defeated!"),), seconds=254,
+                              bar_visible=True, bar_name="Rumbling Exile")
+        self.assertEqual([(event.kind, event.boss, event.number) for event in events],
+                         [("defeated", "Kovork", 1)])
+        self.assertEqual(route.current, "Nimar the Slayer")
+        self.assertFalse(route.due)
+        events = route.update(lines=(), seconds=420, bar_visible=True, bar_name="Nimar the Slayer")
+        self.assertEqual([event.kind for event in events], ["due", "engaged"])
+
+    def test_reads_crowded_centre_notice_from_recorded_nimar_frame(self):
+        route = BossRoute(zone="Arathi Basin", next_index=1)
+        route.update(lines=(), seconds=420, bar_visible=True, bar_name="Nimar the Slayer")
+        events = route.update(lines=(line("NimargtheeSlayertisadefeated!."),),
+                              seconds=437, bar_visible=False, bar_name=None)
+        self.assertEqual([(event.kind, event.boss) for event in events],
+                         [("defeated", "Nimar the Slayer")])
+        self.assertEqual(route.current, "Marez Cowl")
+
+    def test_four_boss_kills_then_final_boss_for_victory(self):
+        route = BossRoute(zone="Arathi Basin")
+        for number, (minute, boss) in enumerate(ZONE_BOSSES["Arathi Basin"], 1):
+            route.update(lines=(), seconds=minute * 60, bar_visible=True, bar_name=boss)
+            events = route.update(lines=(line(f"{boss} is defeated!"),),
+                                  seconds=minute * 60 + 10,
+                                  bar_visible=False, bar_name=None)
+            self.assertEqual([(event.kind, event.number) for event in events], [("defeated", number)])
+        self.assertIsNone(route.current)
+        self.assertFalse(route.due)
+
+    def test_can_identify_zone_when_attaching_to_an_active_run(self):
+        route = BossRoute()
+        events = route.update(lines=(), seconds=480, bar_visible=True,
+                              bar_name="Ras Frostwhisper")
+        self.assertEqual(route.zone, "Scholomance")
+        self.assertEqual(route.current, "Ras Frostwhisper")
+        self.assertEqual([event.kind for event in events], ["zone", "due", "engaged"])
+
+    def test_returning_boss_is_defeated_again_before_resuming_schedule(self):
+        route = BossRoute(zone="Arathi Basin")
+        route.update(lines=(line("Kovork is defeated!"),), seconds=255,
+                     bar_visible=False, bar_name=None)
+        route.update(lines=(line("Nimar the Slayer is defeated!"),), seconds=435,
+                     bar_visible=False, bar_name=None)
+        self.assertEqual(route.current, "Marez Cowl")
+        old_chat = line("Kovork is defeated!", .1, .84)
+        events = route.update(lines=(old_chat,), seconds=500,
+                              bar_visible=True, bar_name="Kovork")
+        self.assertEqual([event.kind for event in events], ["returned"])
+        self.assertEqual(route.target, "Kovork")
+        self.assertTrue(route.due)
+        self.assertEqual(route.update(lines=(old_chat,), seconds=505,
+                                      bar_visible=False, bar_name=None), ())
+        self.assertEqual(route.target, "Kovork")
+        events = route.update(lines=(old_chat, line("Kovork is defeated!")),
+                              seconds=510, bar_visible=False, bar_name=None)
+        self.assertEqual([event.kind for event in events], ["defeated_again"])
+        self.assertEqual(route.current, "Marez Cowl")
+        self.assertEqual(route.next_index, 2)
+        self.assertFalse(route.due)
+
+
+class BossMovementTests(unittest.TestCase):
+    def test_searches_near_boss_without_following_a_cache(self):
+        movement = Movement(42)
+        keyboard = Mock()
+        dry = WaterEstimate(False, 0, 0, 0, 0)
+        cache = CacheBearing(30, 30, 0)
+        with patch.object(movement, "_wait", return_value=None):
+            self.assertEqual(movement.step(keyboard, False, dry, cache,
+                                           boss_due=True, boss_visible=False), "boss_search")
+            keyboard.hold.assert_called_with(VK["D"])
+            self.assertEqual(movement.step(keyboard, False, dry, cache,
+                                           boss_due=True, boss_visible=False), "boss_search")
+            keyboard.hold.assert_called_with(VK["W"])
+            self.assertEqual(movement.step(keyboard, False, dry, cache,
+                                           focus_enemy=True, boss_due=True, boss_visible=True), "foe_orbit")
+
+    def test_building_escape_still_overrides_boss_search(self):
+        movement = Movement(42)
+        keyboard = Mock()
+        dry = WaterEstimate(False, 0, 0, 0, 0)
+        with patch.object(movement, "_wait", return_value=None):
+            self.assertEqual(movement.step(keyboard, False, dry, None,
+                                           BuildingEstimate(turn_away="A"),
+                                           boss_due=True), "building_avoidance")

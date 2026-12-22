@@ -1,0 +1,196 @@
+"""Follow the four timed bosses and the final boss in each zone."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+import re
+
+from bot.vision import TextLine
+
+
+EARLY = (3, 6, 9, 12, 16)
+MIDDLE = (4, 7, 11, 14, 18)
+LATE = (4, 8, 12, 16, 20)
+
+# Arrival order shown in the game's zone timeline. The fifth entry is the
+# final boss; the first four drop upgrades that help with that last fight.
+ZONE_BOSSES: dict[str, tuple[tuple[int, str], ...]] = {
+    "Elwynn Forest": tuple(zip(EARLY, ("Hogger", "Mother Fang", "Rhahk'Zor", "Mr. Smite", "Edwin VanCleef"))),
+    "Duskwood": tuple(zip(EARLY, ("Naraxis", "Mor'Ladim", "Stitches", "Lupos", "Morbent Fel"))),
+    "Warsong Gulch": tuple(zip(EARLY, ("Doomguard Commander", "Mannoroth's Herald", "Varimathras", "Lord Hel'nurath", "Lord Kazzak"))),
+    "Un'Goro Crater": tuple(zip(EARLY, ("Ravasaur Matriarch", "Uhk'loc", "Lar'korwi", "Tyrant Devilsaur", "King Mosh"))),
+    "Arathi Basin": tuple(zip(MIDDLE, ("Kovork", "Nimar the Slayer", "Marez Cowl", "Lord Falconcrest", "Lord Aliden Perenolde"))),
+    "Feralas": tuple(zip(MIDDLE, ("Zevrim Thornhoof", "Alzzin the Wildshaper", "Tendris Warpwood", "Immol'thar", "King Gordok"))),
+    "Gurubashi Arena": tuple(zip(MIDDLE, ("High Priestess Jeklik", "High Priest Venoxis", "Bloodlord Mandokir", "Jin'do the Hexxer", "Hakkar the Soulflayer"))),
+    "Scarlet Monastery": tuple(zip(MIDDLE, ("Houndmaster Loksey", "Arcanist Doan", "Herod", "Scarlet Commander Mograine", "High Inquisitor Whitemane"))),
+    "Alterac Valley": tuple(zip(LATE, ("Korrak the Bloodrager", "Ivus the Forest Lord", "Lokholar the Ice Lord", "Glacius the Frozen Titan", "Azuregos"))),
+    "Blackrock Mountain": tuple(zip(LATE, ("General Angerforge", "Warchief Rend Blackhand", "Emperor Dagran Thaurissan", "Majordomo Executus", "Nefarian"))),
+    "Scholomance": tuple(zip(LATE, ("Kirtonos the Herald", "Ras Frostwhisper", "Doctor Theolen Krastinov", "Lord Alexei Barov", "Darkmaster Gandling"))),
+    "Gates of Ahn'Qiraj": tuple(zip(LATE, ("Kurinnaxx", "General Rajaxx", "Princess Huhuran", "Ossirian the Unscarred", "C'Thun"))),
+    "Naxxramas": tuple(zip(LATE, ("Anub'Rekhan", "Noth the Plaguebringer", "Patchwerk", "Sapphiron", "Kel'Thuzad"))),
+}
+
+
+def _plain(value: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", value.casefold()))
+
+
+def _name_matches(expected: str, seen: str) -> bool:
+    left, right = _plain(expected), _plain(seen)
+    return bool(left and right and (left == right or SequenceMatcher(None, left, right).ratio() >= .83))
+
+
+def _defeat_notice(expected: str, text: str) -> bool:
+    plain = _plain(text)
+    match = re.search(r"\b(?:is defeated|is slain|has been defeated)\b", plain)
+    name = _plain(expected)
+    if match:
+        prefix = plain[:match.start()].strip()
+        if prefix.endswith(name) or _name_matches(expected, prefix):
+            return True
+    # In a crowded fight OCR can merge the whole red centre message into one
+    # word: "NimargtheeSlayertisadefeated!". Keep the defeat verb mandatory.
+    compact = "".join(re.findall(r"[a-z0-9]+", text.casefold()))
+    wanted = name.replace(" ", "")
+    for verb in ("defeated", "slain"):
+        position = compact.find(verb)
+        if position < 0:
+            continue
+        prefix = compact[:position]
+        for trim in range(6):
+            candidate = prefix[:-trim] if trim else prefix
+            if (len(candidate) >= max(3, len(wanted) - 3)
+                    and SequenceMatcher(None, wanted, candidate).ratio() >= .80):
+                return True
+    return False
+
+
+def _zone_in_text(text: str) -> str | None:
+    match = re.search(r"\benters (.+?)\.\s*move to begin\b", text, re.IGNORECASE)
+    if not match:
+        return None
+    return next((zone for zone in ZONE_BOSSES if _name_matches(zone, match.group(1))), None)
+
+
+@dataclass(frozen=True)
+class BossEvent:
+    kind: str
+    boss: str | None
+    number: int
+
+
+@dataclass
+class BossRoute:
+    zone: str | None = None
+    next_index: int = 0
+    seconds: int = 0
+    seen: bool = False
+    due_announced: bool = False
+    repeat_index: int | None = None
+    repeat_notice_visible: bool = False
+    last_defeat_seconds: dict[int, int] = field(default_factory=dict)
+
+    @property
+    def current(self) -> str | None:
+        if self.zone is None or self.next_index >= 5:
+            return None
+        return ZONE_BOSSES[self.zone][self.next_index][1]
+
+    @property
+    def target(self) -> str | None:
+        if self.repeat_index is not None and self.zone is not None:
+            return ZONE_BOSSES[self.zone][self.repeat_index][1]
+        return self.current
+
+    @property
+    def target_number(self) -> int:
+        return (self.repeat_index if self.repeat_index is not None else self.next_index) + 1
+
+    @property
+    def due(self) -> bool:
+        if self.repeat_index is not None:
+            return True
+        if self.current is None:
+            return False
+        return self.seconds >= ZONE_BOSSES[self.zone][self.next_index][0] * 60
+
+    def update(self, *, lines: tuple[TextLine, ...], seconds: int,
+               bar_visible: bool, bar_name: str | None) -> tuple[BossEvent, ...]:
+        self.seconds = max(self.seconds, seconds)
+        events: list[BossEvent] = []
+
+        if self.zone is None:
+            self.zone = next((zone for line in lines if (zone := _zone_in_text(line.text))), None)
+            if self.zone is None and bar_visible and bar_name:
+                for zone, schedule in ZONE_BOSSES.items():
+                    for index, (_, boss) in enumerate(schedule):
+                        if _name_matches(boss, bar_name):
+                            self.zone = zone
+                            self.next_index = index
+                            break
+                    if self.zone is not None:
+                        break
+            if self.zone is not None:
+                events.append(BossEvent("zone", self.current, self.next_index + 1))
+
+        if self.zone is None:
+            return tuple(events)
+
+        # A previously defeated regular boss may return later in the run.
+        # Require a fresh living nameplate, not the old defeat text in chat.
+        if self.repeat_index is None and bar_visible and bar_name:
+            for index in range(min(self.next_index, 4)):
+                previous = ZONE_BOSSES[self.zone][index][1]
+                last_kill = self.last_defeat_seconds.get(index, -10_000)
+                if self.seconds - last_kill >= 20 and _name_matches(previous, bar_name):
+                    self.repeat_index = index
+                    self.seen = True
+                    self.repeat_notice_visible = any(_defeat_notice(previous, line.text) for line in lines)
+                    events.append(BossEvent("returned", previous, index + 1))
+                    return tuple(events)
+
+        if self.repeat_index is not None:
+            index = self.repeat_index
+            boss = ZONE_BOSSES[self.zone][index][1]
+            notices = tuple(line for line in lines if _defeat_notice(boss, line.text))
+            fresh_notice = (any(.2 < line.y < .6 for line in notices)
+                            or (bool(notices) and not self.repeat_notice_visible))
+            self.repeat_notice_visible = bool(notices)
+            if fresh_notice:
+                events.append(BossEvent("defeated_again", boss, index + 1))
+                self.last_defeat_seconds[index] = self.seconds
+                self.repeat_index = None
+                self.repeat_notice_visible = False
+                self.seen = False
+            else:
+                return tuple(events)
+
+        boss = self.current
+        if boss is None:
+            return tuple(events)
+
+        spawn = ZONE_BOSSES[self.zone][self.next_index][0] * 60
+        # A stale chat line from before this encounter must not count.
+        if self.seconds >= spawn - 20 and any(_defeat_notice(boss, line.text) for line in lines):
+            events.append(BossEvent("defeated", boss, self.next_index + 1))
+            self.last_defeat_seconds[self.next_index] = self.seconds
+            self.next_index += 1
+            self.seen = False
+            self.due_announced = False
+            boss = self.current
+            if boss is None:
+                return tuple(events)
+
+        if self.due and not self.due_announced:
+            self.due_announced = True
+            events.append(BossEvent("due", boss, self.next_index + 1))
+        if (self.due and not self.seen and bar_visible and bar_name
+                and _name_matches(boss, bar_name)):
+            self.seen = True
+            events.append(BossEvent("engaged", boss, self.next_index + 1))
+        return tuple(events)
+
+    def visible(self, bar_visible: bool, bar_name: str | None) -> bool:
+        return bool(self.due and bar_visible and bar_name and self.target
+                    and _name_matches(self.target, bar_name))
