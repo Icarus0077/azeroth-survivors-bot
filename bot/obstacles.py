@@ -11,8 +11,8 @@ class ObstacleTracker:
     turn_frames: int = 0
 
     def update(self, displacement: float | None, walked_forward: bool,
-               safe_ground: bool) -> bool:
-        """Require three blocked forward attempts, allowing brief aim changes."""
+               safe_ground: bool, recovering: bool = False) -> bool:
+        """Use fewer retries while already following a collision detour."""
         if not safe_ground or displacement is None or displacement >= .8:
             self.stalled_frames = 0
             self.turn_frames = 0
@@ -24,7 +24,7 @@ class ObstacleTracker:
             return False
         self.turn_frames = 0
         self.stalled_frames += 1
-        if self.stalled_frames < 3:
+        if self.stalled_frames < (2 if recovering else 3):
             return False
         self.stalled_frames = 0
         return True

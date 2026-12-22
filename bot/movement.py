@@ -29,6 +29,7 @@ class Movement:
         self.obstacle_phase = 0
         self.obstacle_attempts = 0
         self.obstacle_routes = 0
+        self.obstacle_retries = 0
         self.obstacle_turn = "D"
         self.obstacle_steps = 0
         self.shore_direction: str | None = None
@@ -314,7 +315,13 @@ class Movement:
             blocked_again = self.obstacle_phase == 3
             self.obstacle_pending = False
             self.obstacle_attempts += 1
-            if not blocked_again:
+            if blocked_again:
+                self.obstacle_retries += 1
+                if self.obstacle_retries >= 3:
+                    self.obstacle_turn = "A" if self.obstacle_turn == "D" else "D"
+                    self.obstacle_retries = 0
+            else:
+                self.obstacle_retries = 0
                 self.obstacle_routes += 1
                 self.obstacle_turn = "D" if self.obstacle_routes % 2 else "A"
             self.obstacle_steps = 5
@@ -323,10 +330,10 @@ class Movement:
             self.cache_best_distance = float("inf")
         if self.obstacle_phase == 1:
             self.obstacle_phase = 2
-            return self._pulse(keyboard, "S", .45, "obstacle_backtrack")
+            return self._pulse(keyboard, "S", .7, "obstacle_backtrack")
         if self.obstacle_phase == 2:
             self.obstacle_phase = 3
-            return self._pulse(keyboard, self.obstacle_turn, .34, "obstacle_turn")
+            return self._pulse(keyboard, self.obstacle_turn, .6, "obstacle_turn")
         if self.obstacle_phase == 3:
             if self.obstacle_steps:
                 self.obstacle_steps -= 1

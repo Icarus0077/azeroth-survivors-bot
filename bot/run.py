@@ -291,7 +291,8 @@ def main() -> None:
                                      or orange.risk or movement.orange_escaping
                                      or water.risk or water.surrounded or movement.river.active
                                      or movement.shore_direction is not None
-                                     or building.inside or building.turn_away or inland is not None))
+                                     or building.inside or building.turn_away or inland is not None),
+                    recovering=movement.obstacle_phase == 3)
                 water_stall = water_stall_tracker.update(
                     displacement, last_movement_result,
                     near_water=(water.risk or (inland is not None and abs(inland) > 35))
