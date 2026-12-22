@@ -85,9 +85,24 @@ class RiverEscapeTests(unittest.TestCase):
         self.assertLess(second.seconds, .25)
         self.assertEqual((third.key, third.name), ("W", "shore_probe"))
 
-    def test_uncertain_ground_does_not_get_a_forward_probe(self):
+    def test_uncertain_ground_retreats_instead_of_probing_forward(self):
         self.escape.detour = 4
         uncertain = WaterEstimate(False, .2, .1, .2, .7)
         actions = [self.plan(angle, water=uncertain)
                    for angle in (28, 130, 28)]
-        self.assertEqual([action.key for action in actions], ["A", "D", "A"])
+        self.assertEqual([action.key for action in actions], ["A", "D", "S"])
+        self.assertEqual(actions[-1].name, "shore_retrace")
+
+    def test_dry_grass_exits_even_when_gray_rocks_and_river_marker_remain(self):
+        self.assertEqual(self.plan().key, "W")
+        rocky_grass = WaterEstimate(False, .2, .4, .2, .35)
+        self.plan(80, 2, rocky_grass)
+        self.plan(80, 4, rocky_grass)
+        self.assertTrue(self.escape.active)
+        self.assertIsNone(self.plan(80, 6, rocky_grass))
+        self.assertFalse(self.escape.active)
+
+    def test_repeated_alignment_moves_instead_of_rotating_forever(self):
+        actions = [self.plan(angle, water=self.dry) for angle in (-50, 130, -50)]
+        self.assertEqual([action.key for action in actions], ["A", "D", "W"])
+        self.assertEqual(actions[-1].name, "shore_probe")

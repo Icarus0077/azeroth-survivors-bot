@@ -75,10 +75,10 @@ class RiverEscape:
         self._measure_walk(terrain)
         retrace_turn = self.after_retrace
         self.after_retrace = None
-        # A spell can hide the water for one frame. Keep the route until
-        # several dry observations agree and the player has left the bank.
-        dry_land_ahead = (not water.risk and water.ahead < .3 and water.underfoot < .28)
-        if water.risk or (inland is not None and not dry_land_ahead):
+        # A nearby river can remain on the minimap after reaching land, and
+        # rocks/spells can look gray in the camera. Trust repeated dry-foot
+        # observations plus actual travel over the stale bank bearing.
+        if water.risk or water.surrounded:
             self.dry_frames = 0
         else:
             self.dry_frames += 1
@@ -96,13 +96,16 @@ class RiverEscape:
             angle = (inland + self.ANGLES[self.detour] + 180) % 360 - 180
             if abs(angle) > (12 if abs(self.ANGLES[self.detour]) > 65 else 25):
                 self.align_turns += 1
-                if self.align_turns >= 3 and dry_land_ahead:
+                if self.align_turns >= 3:
                     # Near a rock the heading can jump between two values.
-                    # Probe the visibly dry path instead of turning forever.
+                    # Probe the direction with an inland component instead of
+                    # rotating forever. Re-measure after this short move.
                     self.align_turns = 0
                     self.before_walk = terrain
                     self.checked_step = True
-                    return RiverAction("W", .35, "shore_probe")
+                    safe_forward = not water.risk and water.underfoot <= .5 and abs(angle) <= 90
+                    key = "W" if safe_forward else "S"
+                    return RiverAction(key, .35, "shore_probe" if key == "W" else "shore_retrace")
                 return RiverAction("D" if angle > 0 else "A", min(.4, max(.1, abs(angle) / 300)),
                                    "river_detour" if self.detour else "river_align")
         elif retrace_turn:
