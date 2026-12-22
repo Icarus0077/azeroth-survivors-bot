@@ -68,6 +68,26 @@ class BossRouteTests(unittest.TestCase):
                          [("defeated", "Nimar the Slayer")])
         self.assertEqual(route.current, "Marez Cowl")
 
+    def test_confirms_kovork_from_death_cry_and_loot_when_popup_is_hidden(self):
+        route = BossRoute(zone="Arathi Basin")
+        route.update(lines=(), seconds=240, bar_visible=True, bar_name="Kovork")
+        cry = line("Kovork yells: Impossible.", .09, .87)
+        loot = line("You receive loot: Earthfury Helm] (already collected) +1.5 marks", .18, .89)
+        self.assertEqual(route.update(lines=(cry,), seconds=258,
+                                      bar_visible=True, bar_name="Rumbling Exile"), ())
+        self.assertEqual(route.update(lines=(loot,), seconds=259,
+                                      bar_visible=True, bar_name="Rumbling Exile"), ())
+        events = route.update(lines=(cry, loot), seconds=260,
+                              bar_visible=True, bar_name="Rumbling Exile")
+        self.assertEqual([(event.kind, event.boss) for event in events],
+                         [("defeated", "Kovork")])
+        no_gear = BossRoute(zone="Arathi Basin")
+        no_gear.update(lines=(), seconds=240, bar_visible=True, bar_name="Kovork")
+        marks = line("You earn 1.5 marks (112 in all).", .1, .9)
+        events = no_gear.update(lines=(cry, marks), seconds=260,
+                                bar_visible=False, bar_name=None)
+        self.assertEqual([event.kind for event in events], ["defeated"])
+
     def test_four_boss_kills_then_final_boss_for_victory(self):
         route = BossRoute(zone="Arathi Basin")
         for number, (minute, boss) in enumerate(ZONE_BOSSES["Arathi Basin"], 1):

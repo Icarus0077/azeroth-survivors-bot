@@ -67,6 +67,9 @@ def main() -> None:
     known_items: set[str] = set()
     last_health: float | None = None
     last_game_seconds = 0
+    last_gold: int | None = None
+    last_cache_cost: int | None = None
+    last_cache_affordable: bool | None = None
     last_click = 0.0
     outcome = "timeout"
     log("start", hwnd="background_brave" if isinstance(hwnd, CdpSession) else hwnd,
@@ -102,6 +105,13 @@ def main() -> None:
                 observation = vision.observe(image)
                 if observation.health is not None:
                     last_health = observation.health
+                if observation.state == "playing" and observation.gold is not None and observation.cache_cost is not None:
+                    last_gold, last_cache_cost = observation.gold, observation.cache_cost
+                    affordable = observation.gold >= observation.cache_cost
+                    if affordable != last_cache_affordable:
+                        log("cache_budget", gold=observation.gold, cost=observation.cache_cost,
+                            affordable=affordable)
+                        last_cache_affordable = affordable
                 if observation.timer and len(observation.timer) == 5 and observation.timer[2] == ":":
                     minute, second = observation.timer.split(":")
                     if minute.isdigit() and second.isdigit():
@@ -131,10 +141,17 @@ def main() -> None:
                     last_state = observation.state
                     if observation.state in ("level_up", "treasure"):
                         level_up_since = now
+                    if observation.state == "treasure" and any(
+                            "BATTLEGROUND CACHE" in line.text.upper()
+                            and .2 < line.x < .8 and .2 < line.y < .38
+                            for line in observation.lines):
+                        log("cache_opened", gold_before=last_gold, cost_before=last_cache_cost,
+                            timer=last_game_seconds)
                 if now - last_snapshot >= 30:
                     image.save(run_dir / f"frame-{int(now-start):04d}.png")
                     log("frame", elapsed=round(now-start, 1), timer=observation.timer,
-                        health=observation.health, boss_active=observation.boss_active)
+                        health=observation.health, boss_active=observation.boss_active,
+                        gold=observation.gold, cache_cost=observation.cache_cost)
                     last_snapshot = now
                 if observation.state in ("victory", "defeat"):
                     keyboard.release_all()
@@ -204,9 +221,12 @@ def main() -> None:
                 building = detect_building(image, in_river=water.surrounded or escaping)
                 inland = None if building.inside else bank_turn(image)
                 terrain = map_texture(image) if water.surrounded or escaping else None
-                cache = None if (building.inside or building.turn_away or water.risk or escaping or inland is not None or
+                can_buy_cache = (observation.gold is not None and observation.cache_cost is not None
+                                 and observation.gold >= observation.cache_cost)
+                cache = None if (not can_buy_cache or building.inside or building.turn_away or water.risk or
+                                 escaping or inland is not None or
                                  orange.risk or movement.orange_escaping or
-                                 last_game_seconds >= 13 * 60 or foe_focus.active or boss_route.due or
+                                 foe_focus.active or boss_route.due or
                                  movement.retreating or
                                  (last_health is not None and last_health < 0.4)) else find_cache(image)
                 was_inside = movement.inside

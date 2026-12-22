@@ -38,6 +38,8 @@ class Observation:
     timer: str | None
     boss_active: bool
     priority_name: str | None = None
+    gold: int | None = None
+    cache_cost: int | None = None
 
 
 CARD_CENTERS = (0.175, 0.39, 0.61, 0.825)
@@ -92,6 +94,20 @@ def priority_foe_name(lines: tuple[TextLine, ...]) -> str | None:
     candidates = [line for line in lines if .35 < line.x < .65 and .142 < line.y < .165
                   and re.search(r"[a-zA-Z]{3}", line.text)]
     return max(candidates, key=lambda line: line.confidence).text.strip() if candidates else None
+
+
+def hud_cache_budget(lines: tuple[TextLine, ...]) -> tuple[int | None, int | None]:
+    """Read wallet Gold and the price beside Cache from the upper-right HUD."""
+    hud = " ".join(line.text for line in lines if .65 < line.x < .9 and .07 < line.y < .14)
+
+    def amount(label: str) -> int | None:
+        match = re.search(rf"\b{label}\s*[:.]?\s*([0-9o][0-9o.,]*)", hud, re.IGNORECASE)
+        if not match:
+            return None
+        digits = re.sub(r"\D", "", match.group(1).replace("o", "0").replace("O", "0"))
+        return int(digits) if digits else None
+
+    return amount("gold"), amount("cache")
 
 
 class Vision:
@@ -154,8 +170,10 @@ class Vision:
         active = boss_bar_visible(image) if state == "playing" else False
         lines_tuple = tuple(lines)
         health = hud_health_fraction(image) if state == "playing" else None
+        gold, cache_cost = hud_cache_budget(lines_tuple) if state in ("playing", "ready") else (None, None)
         return Observation(state, lines_tuple, cards, health,
-                           timer, active, priority_foe_name(tuple(lines)) if active else None)
+                           timer, active, priority_foe_name(lines_tuple) if active else None,
+                           gold, cache_cost)
 
     @staticmethod
     def _cards(lines: list[TextLine]) -> tuple[Card, ...]:

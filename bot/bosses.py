@@ -66,6 +66,22 @@ def _defeat_notice(expected: str, text: str) -> bool:
     return False
 
 
+def _kill_evidence(expected: str, lines: tuple[TextLine, ...], *, seen: bool,
+                   bar_visible: bool, bar_name: str | None) -> bool:
+    if any(_defeat_notice(expected, line.text) for line in lines):
+        return True
+    if not seen or (bar_visible and bar_name and _name_matches(expected, bar_name)):
+        return False
+    chat = (_plain(line.text) for line in lines if line.x < .6 and line.y > .75)
+    messages = tuple(chat)
+    death_cry = any("impossible" in message and "yells" in message
+                    and _name_matches(expected, message.split("yells", 1)[0])
+                    for message in messages)
+    reward = any("receive loot" in message or
+                 ("earn" in message and "marks" in message) for message in messages)
+    return death_cry and reward
+
+
 def _zone_in_text(text: str) -> str | None:
     match = re.search(r"\benters (.+?)\.\s*move to begin\b", text, re.IGNORECASE)
     if not match:
@@ -146,17 +162,20 @@ class BossRoute:
                 if self.seconds - last_kill >= 20 and _name_matches(previous, bar_name):
                     self.repeat_index = index
                     self.seen = True
-                    self.repeat_notice_visible = any(_defeat_notice(previous, line.text) for line in lines)
+                    self.repeat_notice_visible = _kill_evidence(
+                        previous, lines, seen=True, bar_visible=True, bar_name=bar_name)
                     events.append(BossEvent("returned", previous, index + 1))
                     return tuple(events)
 
         if self.repeat_index is not None:
             index = self.repeat_index
             boss = ZONE_BOSSES[self.zone][index][1]
-            notices = tuple(line for line in lines if _defeat_notice(boss, line.text))
-            fresh_notice = (any(.2 < line.y < .6 for line in notices)
-                            or (bool(notices) and not self.repeat_notice_visible))
-            self.repeat_notice_visible = bool(notices)
+            evidence = _kill_evidence(boss, lines, seen=True,
+                                      bar_visible=bar_visible, bar_name=bar_name)
+            centre_notice = any(.2 < line.y < .6 and _defeat_notice(boss, line.text)
+                                for line in lines)
+            fresh_notice = centre_notice or (evidence and not self.repeat_notice_visible)
+            self.repeat_notice_visible = evidence
             if fresh_notice:
                 events.append(BossEvent("defeated_again", boss, index + 1))
                 self.last_defeat_seconds[index] = self.seconds
@@ -172,7 +191,8 @@ class BossRoute:
 
         spawn = ZONE_BOSSES[self.zone][self.next_index][0] * 60
         # A stale chat line from before this encounter must not count.
-        if self.seconds >= spawn - 20 and any(_defeat_notice(boss, line.text) for line in lines):
+        if self.seconds >= spawn - 20 and _kill_evidence(
+                boss, lines, seen=self.seen, bar_visible=bar_visible, bar_name=bar_name):
             events.append(BossEvent("defeated", boss, self.next_index + 1))
             self.last_defeat_seconds[self.next_index] = self.seconds
             self.next_index += 1
