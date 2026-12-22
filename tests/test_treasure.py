@@ -4,7 +4,8 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from bot.vision import Card, TextLine, choose_card, choose_treasure, hud_health_fraction
+from bot.vision import (Card, TextLine, choose_card, choose_treasure,
+                        hud_health_fraction, preferred_jewelry)
 
 
 class TreasureTests(unittest.TestCase):
@@ -59,6 +60,43 @@ class TreasureTests(unittest.TestCase):
         self.assertEqual(self.pick("+1 targets", "+5% max health",
                                    rarities=("EPIC", "LEGENDARY")), 2)
 
+    def test_requested_rings_and_blooddrinker_fallback(self):
+        dragon = Card(1, "Master Dragonslayer's", "COMMON", False, .28, .54)
+        quick = Card(2, "Quick Strike Ring", "COMMON", False, .50, .54)
+        blood = Card(3, "Blooddrinker's Band", "RARE", False, .72, .54)
+        self.assertEqual(choose_treasure((dragon, quick, blood), ()), dragon)
+        self.assertEqual(choose_treasure((dragon, quick, blood), (),
+                                         {"master dragonslayer's ring"}), quick)
+        self.assertEqual(choose_treasure((blood, Card(2, "Ring of Spell Power", "COMMON", False,
+                                                         .5, .54)), ()), blood)
+        self.assertEqual(choose_treasure((quick, blood), ()), quick)
+        other = Card(2, "Ring of Spell Power", "COMMON", False, .5, .54)
+        self.assertEqual(choose_treasure((blood, other), (), {"quick strike ring"}), other)
+
+    def test_requested_trinkets_fill_both_slots(self):
+        blackhand = Card(1, "Blackhand's Breadtk", "COMMON", False, .28, .54)
+        star = Card(2, "Star of Mystaria", "COMMON", False, .50, .54)
+        talisman = Card(3, "Talisman of Ephemeral", "COMMON", False, .72, .54)
+        self.assertEqual(choose_treasure((blackhand, star, talisman), ()), blackhand)
+        self.assertEqual(choose_treasure((blackhand, star, talisman), (),
+                                         {"blackhand's breadth"}), star)
+        self.assertEqual(choose_treasure((star, talisman), (),
+                                         {"star of mystaria"}), star)
+
+    def test_magma_amulet_then_eye_of_hakkar(self):
+        magma = Card(1, "Amulet of the Ancients", "LEGENDARY", False, .28, .54)
+        eye = Card(2, "The Eye of Hakkar", "RARE", False, .50, .54)
+        other = Card(3, "Mark of the Chosen", "LEGENDARY", False, .72, .54)
+        self.assertEqual(choose_treasure((magma, eye, other), ()), magma)
+        self.assertEqual(choose_treasure((eye, other), ()), eye)
+        self.assertEqual(choose_treasure((eye, other), (),
+                                         {"amulet of the ancients"}), other)
+        truncated = Card(1, "Amulet of the", "LEGENDARY", False, .28, .54)
+        lines = (TextLine("Magma Totem: +50% area", .28, .61, 1),)
+        self.assertEqual(preferred_jewelry(truncated, lines), "amulet of the ancients")
+        self.assertIsNone(preferred_jewelry(Card(1, "Amulet of the", "UNCOMMON", False,
+                                                 .28, .54), lines))
+
 
 class LevelUpTests(unittest.TestCase):
     cards = (Card(1, "Magma Totem", "COMMON", False, .28, .54),
@@ -73,13 +111,21 @@ class LevelUpTests(unittest.TestCase):
     def test_prefers_area_on_magma_totem(self):
         self.assertEqual(self.pick("+33% area", "-5% cooldown"), "Magma Totem")
 
+    def test_requested_spell_order_without_special_modifiers(self):
+        cards = tuple(Card(i, name, "COMMON", False, .2 + i * .15, .54) for i, name in
+                      enumerate(("Magma Totem", "Healing Wave", "Frost Shock", "Searing Totem"), 1))
+        expected = ("Magma Totem", "Healing Wave", "Frost Shock", "Searing Totem")
+        for offset, name in enumerate(expected):
+            self.assertEqual(choose_card(cards[offset:], 1,
+                                         {spell.lower() for spell in expected}, ()).name, name)
+
     def test_prefers_faster_lightning_bolt(self):
         self.assertEqual(self.pick("+12% area", "-13% cooldown"), "Lightning Bolt")
 
     def test_totem_duration_is_an_upgrade_but_base_duration_is_not(self):
         self.assertEqual(self.pick("+ 22% duration", "-5% cooldown"), "Magma Totem")
-        self.assertEqual(self.pick("Lasts for 21 sec.", "-5% cooldown", healing=""), "Lightning Bolt")
-        self.assertEqual(self.pick("-15% duration", "-5% cooldown", healing=""), "Lightning Bolt")
+        self.assertEqual(self.pick("Lasts for 21 sec.", "-5% cooldown", healing=""), "Magma Totem")
+        self.assertEqual(self.pick("-15% duration", "-7% cooldown", healing=""), "Lightning Bolt")
 
     def test_duration_and_cooldown_stack_on_one_card(self):
         self.assertEqual(self.pick("+15% duration -7% cooldown", "-10% cooldown"), "Magma Totem")
@@ -97,7 +143,7 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((totem, chain), .9, set(), lines), totem)
 
     def test_damage_and_healing_upgrades_count(self):
-        self.assertEqual(self.pick("+10% area", "+34% damage"), "Lightning Bolt")
+        self.assertEqual(self.pick("+10% area", "+60% damage"), "Lightning Bolt")
         heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
         bolt = Card(2, "Lightning Bolt", "COMMON", False, .72, .54)
         lines = (TextLine("+9% healing", .28, .61, 1),

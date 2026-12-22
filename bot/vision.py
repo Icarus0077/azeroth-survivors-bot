@@ -213,7 +213,7 @@ def _extra_target_score(column: str) -> float:
     """Count explicit extra targets, never targets in a spell's base description."""
     extra = sum(int(amount) for amount in re.findall(
         r"(?<!\w)\+\s*(\d+)\s*(?:additional\s+)?targets?\b", column))
-    return min(90, extra * 32)
+    return min(120, extra * 50)
 
 
 def _level_up_stat_score(changes: list[tuple[float, str]]) -> float:
@@ -238,12 +238,13 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
                 lines: tuple[TextLine, ...] = ()) -> Card:
     """Favor extra targets, stronger spells, healing and useful spell upgrades."""
     priorities = {
-        "healing wave": 24,
-        "earth shock": 23,
-        "chain lightning": 22,
-        "magma totem": 20,
-        "searing totem": 19,
-        "lightning bolt": 18,
+        "magma totem": 36,
+        "healing wave": 30,
+        "frost shock": 26,
+        "searing totem": 20,
+        "earth shock": 18,
+        "chain lightning": 17,
+        "lightning bolt": 16,
     }
     rarity_points = {"UNKNOWN": 0, "COMMON": 0, "UNCOMMON": 4, "RARE": 8, "EPIC": 13, "LEGENDARY": 20}
 
@@ -282,8 +283,47 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     return max(cards, key=score)
 
 
-def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...]) -> Card:
-    """Favor Legendary loot, spell bonuses, health, damage and critical strike."""
+PREFERRED_JEWELRY = {
+    "amulet of the ancients": 140,
+    "the eye of hakkar": 75,
+    "master dragonslayer's ring": 85,
+    "quick strike ring": 80,
+    "blooddrinker's band": 50,
+    "blackhand's breadth": 80,
+    "star of mystaria": 70,
+    "talisman of ephemeral power": 70,
+}
+
+
+def preferred_jewelry(card: Card, lines: tuple[TextLine, ...] = ()) -> str | None:
+    """Map the shortened names printed on treasure cards to desired items."""
+    name = card.name.casefold().replace("’", "'")
+    if "amulet of the ancients" in name or (
+        name.startswith("amulet of the") and card.rarity == "LEGENDARY"
+        and "magma totem" in _card_text(card, lines)
+    ):
+        return "amulet of the ancients"
+    if "eye of hakkar" in name:
+        return "the eye of hakkar"
+    if name.startswith("master dragonslayer"):
+        return "master dragonslayer's ring"
+    if name.startswith("quick strike"):
+        return "quick strike ring"
+    if name.startswith("blooddrinker"):
+        return "blooddrinker's band"
+    if name.startswith("blackhand"):
+        return "blackhand's breadth"
+    if name.startswith("star of mystaria"):
+        return "star of mystaria"
+    if name.startswith("talisman of ephem"):
+        return "talisman of ephemeral power"
+    return None
+
+
+def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...],
+                    known_items: set[str] | None = None) -> Card:
+    """Choose requested jewelry first, then other Legendary and stat upgrades."""
+    known_items = known_items or set()
     rarity_points = {"UNKNOWN": 0, "COMMON": 1, "UNCOMMON": 4, "RARE": 8, "EPIC": 13, "LEGENDARY": 20}
 
     def score(card: Card) -> float:
@@ -330,5 +370,27 @@ def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...]) -> Car
             points -= 20
         return points
 
-    legendary = [card for card in cards if card.rarity == "LEGENDARY" and card.name != "UNKNOWN"]
-    return max(legendary or cards, key=score)
+    identified = [(card, preferred_jewelry(card, lines)) for card in cards]
+    quick_available = any(item == "quick strike ring" for _, item in identified)
+
+    def allowed(item: str | None) -> bool:
+        # These are temporary replacements, not additional jewelry slots.
+        if item == "blooddrinker's band":
+            return "quick strike ring" not in known_items and not quick_available
+        if item == "the eye of hakkar":
+            return "amulet of the ancients" not in known_items
+        if item == "star of mystaria" and "talisman of ephemeral power" in known_items:
+            return False
+        if item == "talisman of ephemeral power" and "star of mystaria" in known_items:
+            return False
+        return True
+
+    preferred = [(card, item) for card, item in identified if item and allowed(item)]
+    if preferred:
+        return max(preferred, key=lambda pair: (
+            PREFERRED_JEWELRY[pair[1]] + (20 if pair[1] not in known_items else 0)
+            + score(pair[0])
+        ))[0]
+    remaining = [card for card, item in identified if allowed(item)] or list(cards)
+    legendary = [card for card in remaining if card.rarity == "LEGENDARY" and card.name != "UNKNOWN"]
+    return max(legendary or remaining, key=score)

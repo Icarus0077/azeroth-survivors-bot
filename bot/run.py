@@ -20,7 +20,7 @@ from bot.minimap import bank_turn, find_cache, map_texture
 from bot.mouse import click_client
 from bot.movement import Movement
 from bot.terrain import detect_water
-from bot.vision import Vision, canonical_spell, choose_card, choose_treasure
+from bot.vision import Vision, canonical_spell, choose_card, choose_treasure, preferred_jewelry
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
                         find_game_window, game_is_foreground, restore_from_assistant_window)
 
@@ -62,6 +62,7 @@ def main() -> None:
     last_state = None
     level_up_since = 0.0
     known_spells: set[str] = set()
+    known_items: set[str] = set()
     last_health: float | None = None
     last_game_seconds = 0
     last_click = 0.0
@@ -148,12 +149,17 @@ def main() -> None:
                         continue
                     if now - last_click > 0.8:
                         card = (choose_card(observation.cards, last_health, known_spells, observation.lines)
-                                if observation.state == "level_up" else choose_treasure(observation.cards, observation.lines))
+                                if observation.state == "level_up" else
+                                choose_treasure(observation.cards, observation.lines, known_items))
+                        item = preferred_jewelry(card, observation.lines) if observation.state == "treasure" else None
                         log("card", number=card.number, name=card.name, rarity=card.rarity,
-                            screen=observation.state, choices=[c.__dict__ for c in observation.cards])
+                            screen=observation.state, item=item,
+                            choices=[c.__dict__ for c in observation.cards])
                         if click_client(hwnd, round(image.width * card.x), round(image.height * card.y)):
                             if observation.state == "level_up" and card.name != "UNKNOWN":
                                 known_spells.add(canonical_spell(card.name))
+                            elif item is not None:
+                                known_items.add(item)
                             last_click = time.monotonic()
                     time.sleep(0.25)
                     continue
