@@ -8,6 +8,7 @@ from bot.hazards import OrangeHazard
 from bot.keyboard import VK
 from bot.minimap import CacheBearing
 from bot.movement import Movement
+from bot.obstacles import ObstacleTracker
 from bot.terrain import WaterEstimate
 from bot.vision import TextLine
 
@@ -22,14 +23,14 @@ class BoundaryTrackerTests(unittest.TestCase):
         self.assertEqual(boundary_warning_count((warning("You carnot leave the battlefield."),)), 1)
         self.assertEqual(boundary_warning_count((TextLine("Zevrim enters the battlefield!", .1, .8, 1),)), 0)
 
-    def test_stale_chat_needs_new_warning_or_stalled_forward_motion(self):
+    def test_stale_chat_needs_new_warning_even_if_other_scenery_blocks_movement(self):
         tracker = BoundaryTracker()
         lines = (warning(),)
         self.assertTrue(tracker.update(lines, None, False))
         self.assertFalse(tracker.update(lines, 2, True))
         self.assertFalse(tracker.update(lines, 0, True))
         self.assertFalse(tracker.update(lines, 0, True))
-        self.assertTrue(tracker.update(lines, 0, True))
+        self.assertFalse(tracker.update(lines, 0, True))
         self.assertFalse(tracker.update((), 0, True))
         self.assertFalse(tracker.update((), 0, True))
         self.assertFalse(tracker.update((), 0, True))
@@ -43,12 +44,18 @@ class BoundaryTrackerTests(unittest.TestCase):
         self.assertFalse(tracker.update((first,), 2, True))
         self.assertFalse(tracker.update((first, second), 2, True))
 
-    def test_corner_escape_retries_when_forward_steps_make_no_progress(self):
+    def test_corner_escape_retries_after_one_blocked_forward_step(self):
         tracker = BoundaryTracker()
-        self.assertFalse(tracker.update((), 0, True, escaping=True))
-        self.assertFalse(tracker.update((), 0, True, escaping=True))
         self.assertTrue(tracker.update((), 0, True, escaping=True))
         self.assertFalse(tracker.update((), 2, True, escaping=True))
+
+    def test_old_edge_chat_does_not_hide_a_tree_collision(self):
+        boundary = BoundaryTracker()
+        obstacle = ObstacleTracker()
+        lines = (warning(),)
+        self.assertTrue(boundary.update(lines, None, False))
+        self.assertFalse(boundary.update(lines, 0, True))
+        self.assertTrue(obstacle.update(0, True, safe_ground=True))
 
 
 class BoundaryMovementTests(unittest.TestCase):
@@ -110,6 +117,20 @@ class BoundaryMovementTests(unittest.TestCase):
             self.assertEqual(self.movement.boundary_phase, 4)
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
                              "boundary_leave_corner")
+
+    def test_remembered_edge_does_not_interrupt_escape_but_blocks_return(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.movement.step(self.keyboard, True, self.dry, None)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                blocked_turn="A"), "boundary_turn")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                blocked_turn="A"), "boundary_inland")
+            for _ in range(6):
+                self.movement.step(self.keyboard, False, self.dry, None,
+                                   blocked_turn="A")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                blocked_turn="A"), "obstacle_backtrack")
+            self.keyboard.hold.assert_called_with(VK["S"])
 
     def test_water_still_takes_priority_over_boundary(self):
         water = WaterEstimate(True, .8, .9, .2, .4)

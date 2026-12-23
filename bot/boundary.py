@@ -32,11 +32,15 @@ class BoundaryTracker:
             if self.clear_frames >= 3:
                 self.max_count = 0
             fresh = False
-        if (count or escaping) and walked_forward and displacement is not None and displacement < .8:
+        # Chat retains old edge warnings after the player has moved away.
+        # Only a fresh warning or a blocked step during the actual edge
+        # escape should cause another boundary maneuver. Other collisions
+        # belong to the obstacle tracker.
+        if escaping and walked_forward and displacement is not None and displacement < .8:
             self.stalled_frames += 1
         else:
             self.stalled_frames = 0
-        stuck = self.stalled_frames >= 3
+        stuck = self.stalled_frames >= 1
         if stuck:
             self.stalled_frames = 0
         return fresh or stuck

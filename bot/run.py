@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+import math
 from pathlib import Path
 import time
 
@@ -19,10 +20,10 @@ from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
 from bot.game_clock import GameClock
 from bot.hazards import detect_orange_hazard
-from bot.minimap import CacheBudget, bank_turn, find_cache, map_displacement, map_texture
+from bot.minimap import CacheBudget, bank_turn, find_cache, map_heading, map_texture, map_translation
 from bot.mouse import click_client
 from bot.movement import Movement
-from bot.obstacles import ObstacleTracker, WaterStallTracker
+from bot.obstacles import NavigationMemory, ObstacleTracker, WaterStallTracker
 from bot.terrain import detect_water
 from bot.vision import Vision, canonical_spell, choose_card, choose_treasure, preferred_jewelry
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
@@ -54,6 +55,7 @@ def main() -> None:
     movement = Movement(hwnd)
     boundary_tracker = BoundaryTracker()
     obstacle_tracker = ObstacleTracker()
+    navigation = NavigationMemory()
     water_stall_tracker = WaterStallTracker()
     foe_focus = FoeFocus()
     boss_route = BossRoute()
@@ -92,6 +94,7 @@ def main() -> None:
                 if not game_is_foreground(hwnd):
                     keyboard.release_all()
                     previous_terrain = None
+                    navigation.reset()
                     obstacle_tracker.stalled_frames = 0
                     water_stall_tracker.stalled_frames = 0
                     last_movement_result = None
@@ -112,6 +115,7 @@ def main() -> None:
                 except RuntimeError:
                     keyboard.release_all()
                     previous_terrain = None
+                    navigation.reset()
                     obstacle_tracker.stalled_frames = 0
                     water_stall_tracker.stalled_frames = 0
                     last_movement_result = None
@@ -278,8 +282,11 @@ def main() -> None:
                     log("foe_focus", event=focus_event, target=foe_focus.name or previous_foe,
                         timer=observation.timer)
                 terrain = map_texture(image)
-                displacement = map_displacement(previous_terrain, terrain)
+                translation = map_translation(previous_terrain, terrain)
+                displacement = None if translation is None else math.hypot(*translation)
                 previous_terrain = terrain
+                navigation.observe(translation)
+                heading = map_heading(image)
                 boundary = boundary_tracker.update(observation.lines, displacement,
                                                    movement.walked_forward,
                                                    escaping=(movement.boundary_phase == 4
@@ -294,7 +301,7 @@ def main() -> None:
                 inland = None if building.inside else bank_turn(image)
                 obstacle_stall = obstacle_tracker.update(
                     displacement, movement.walked_forward,
-                    safe_ground=not (boundary or boundary_count or movement.boundary_phase
+                    safe_ground=not (boundary or movement.boundary_phase
                                      or orange.risk or movement.orange_escaping
                                      or water.risk or water.surrounded or movement.river.active
                                      or movement.shore_direction is not None
@@ -311,6 +318,7 @@ def main() -> None:
                 if water_stall:
                     log("bank_stall", timer=observation.timer, zone=boss_route.zone,
                         displacement=round(displacement, 1))
+                blocked_turn = navigation.turn_away(heading, now)
                 # The Gold >= cache rule is identical in every zone. Terrain,
                 # danger and boss branches still decide when pursuit is safe.
                 was_inside = movement.inside
@@ -322,7 +330,8 @@ def main() -> None:
                                                 orange=orange,
                                                 health=last_health,
                                                 obstacle_stall=obstacle_stall,
-                                                water_stall=water_stall)
+                                                water_stall=water_stall,
+                                                blocked_turn=blocked_turn)
                 last_movement_result = movement_result
                 if movement_result == "stop":
                     outcome = "stopped_f8"
@@ -346,9 +355,14 @@ def main() -> None:
                     log("boundary_recovery", action=movement_result, timer=observation.timer,
                         health=observation.health, zone=boss_route.zone,
                         attempt=movement.boundary_attempts)
+                    if movement_result == "boundary_backtrack":
+                        navigation.remember(heading, movement.boundary_turn, now, boundary=True)
                 if movement_result.startswith("obstacle_"):
                     log("obstacle_recovery", action=movement_result, timer=observation.timer,
-                        zone=boss_route.zone, attempt=movement.obstacle_attempts)
+                        zone=boss_route.zone, attempt=movement.obstacle_attempts,
+                        remembered=bool(blocked_turn and not obstacle_stall))
+                    if movement_result == "obstacle_backtrack":
+                        navigation.remember(heading, movement.obstacle_turn, now)
                 if movement_result == "bank_retrace":
                     log("bank_retrace", timer=observation.timer, zone=boss_route.zone,
                         displacement=None if displacement is None else round(displacement, 1))

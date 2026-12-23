@@ -6,44 +6,66 @@ from unittest.mock import Mock, patch
 from bot.keyboard import VK
 from bot.minimap import CacheBearing
 from bot.movement import Movement
-from bot.obstacles import ObstacleTracker, WaterStallTracker
+from bot.obstacles import NavigationMemory, ObstacleTracker, WaterStallTracker
 from bot.terrain import WaterEstimate
 
 
 class ObstacleTrackerTests(unittest.TestCase):
-    def test_two_stationary_forward_steps_signal_a_block(self):
+    def test_one_stationary_forward_step_signals_a_block(self):
         tracker = ObstacleTracker()
         self.assertFalse(tracker.update(None, True, True))
-        self.assertFalse(tracker.update(0, True, True))
         self.assertTrue(tracker.update(0, True, True))
-        self.assertFalse(tracker.update(0, True, True))
+        self.assertFalse(tracker.update(2, True, True))
 
     def test_progress_or_unsafe_ground_clears_the_counter(self):
         tracker = ObstacleTracker()
-        self.assertFalse(tracker.update(0, True, True))
+        self.assertFalse(tracker.update(.4, True, True))
         self.assertFalse(tracker.update(0, True, False))
-        self.assertFalse(tracker.update(0, True, True))
+        self.assertFalse(tracker.update(.4, True, True))
         self.assertFalse(tracker.update(2, True, True))
-        self.assertFalse(tracker.update(0, False, True))
-        self.assertFalse(tracker.update(0, True, True))
+        self.assertFalse(tracker.update(.4, False, True))
+        self.assertFalse(tracker.update(.4, True, True))
 
     def test_brief_turns_between_blocked_forward_steps_still_trigger(self):
         tracker = ObstacleTracker()
-        self.assertFalse(tracker.update(0, True, True))
-        self.assertFalse(tracker.update(0, False, True))
-        self.assertTrue(tracker.update(0, True, True))
+        self.assertFalse(tracker.update(.4, True, True))
+        self.assertFalse(tracker.update(.4, False, True))
+        self.assertTrue(tracker.update(.4, True, True))
 
     def test_many_turn_only_frames_expire_an_old_stall(self):
         tracker = ObstacleTracker()
-        self.assertFalse(tracker.update(0, True, True))
+        self.assertFalse(tracker.update(.4, True, True))
         for _ in range(4):
-            self.assertFalse(tracker.update(0, False, True))
-        self.assertFalse(tracker.update(0, True, True))
+            self.assertFalse(tracker.update(.4, False, True))
+        self.assertFalse(tracker.update(.4, True, True))
 
     def test_detour_rechecks_after_one_blocked_step(self):
         tracker = ObstacleTracker()
         self.assertTrue(tracker.update(0, True, True, recovering=True))
         self.assertFalse(tracker.update(2, True, True, recovering=True))
+
+
+class NavigationMemoryTests(unittest.TestCase):
+    def test_remembers_blocked_heading_only_near_the_collision(self):
+        memory = NavigationMemory()
+        memory.remember((0, -1), "D", 10)
+        self.assertEqual(memory.turn_away((0, -1), 11), "D")
+        self.assertIsNone(memory.turn_away((0, 1), 11))
+        memory.observe((0, 5))
+        self.assertEqual(memory.turn_away((0, -1), 12), "D")
+        memory.observe((0, 7))
+        self.assertIsNone(memory.turn_away((0, -1), 13))
+
+    def test_edge_memory_lasts_longer_and_lost_position_discards_it(self):
+        memory = NavigationMemory()
+        memory.remember((1, 0), "A", 10, boundary=True)
+        self.assertEqual(memory.turn_away((1, 0), 60), "A")
+        memory.observe(None)
+        self.assertIsNone(memory.turn_away((1, 0), 60))
+        memory.observe(None)
+        self.assertIsNone(memory.turn_away((1, 0), 61))
+        memory.remember((1, 0), "A", 62, boundary=True)
+        self.assertIsNone(memory.turn_away((1, 0), 63))
 
 
 class WaterStallTrackerTests(unittest.TestCase):
@@ -163,6 +185,29 @@ class RecoveryMovementTests(unittest.TestCase):
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, left_cache),
                              "obstacle_turn")
             self.keyboard.hold.assert_called_with(VK["A"])
+
+    def test_remembered_wall_starts_detour_before_another_collision(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
+                                                blocked_turn="A"), "obstacle_backtrack")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache),
+                             "obstacle_turn")
+            self.keyboard.hold.assert_called_with(VK["A"])
+
+    def test_remembered_wall_prevents_forward_step_after_probe(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.movement.obstacle_phase = 5
+            self.movement.obstacle_steps = 0
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
+                                                blocked_turn="A"), "obstacle_backtrack")
+            self.keyboard.hold.assert_called_with(VK["S"])
+
+    def test_water_overrides_a_remembered_wall(self):
+        water = WaterEstimate(True, .8, .9, .2, .4)
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.assertEqual(self.movement.step(self.keyboard, False, water, self.cache,
+                                                blocked_turn="A"), "water_avoidance")
+            self.assertEqual(self.movement.obstacle_phase, 0)
 
     def test_water_interrupts_fence_detour_and_keeps_cache_waiting(self):
         water = WaterEstimate(True, .8, .9, .2, .4)

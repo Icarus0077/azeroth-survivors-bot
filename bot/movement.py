@@ -26,6 +26,7 @@ class Movement:
         self.boundary_turn_seconds = .62
         self.boundary_escape_steps = 0
         self.obstacle_pending = False
+        self.obstacle_forced_turn: str | None = None
         self.obstacle_phase = 0
         self.obstacle_attempts = 0
         self.obstacle_routes = 0
@@ -130,15 +131,25 @@ class Movement:
              focus_enemy: bool = False, boss_due: bool = False,
              boss_visible: bool = False, orange: OrangeHazard = OrangeHazard(),
              health: float | None = None, obstacle_stall: bool = False,
-             water_stall: bool = False) -> str:
+             water_stall: bool = False, blocked_turn: str | None = None) -> str:
         now = time.monotonic()
         if (boundary_message or building.inside or building.turn_away or water.risk
                 or water.surrounded or self.river.active or inland is not None
-                or self.shore_direction is not None or orange.risk):
+                or self.shore_direction is not None or orange.risk
+                or self.orange_phase is not None):
             self.obstacle_pending = False
+            self.obstacle_forced_turn = None
             self.obstacle_phase = 0
         elif obstacle_stall and self.obstacle_phase in (0, 3, 5):
             self.obstacle_pending = True
+        elif (blocked_turn in ("A", "D")
+              and (self.obstacle_phase == 0
+                   or (self.obstacle_phase == 5 and self.obstacle_steps == 0))
+              and not boundary_message and not self.boundary_pending
+              and self.boundary_phase == 0):
+            self.obstacle_pending = True
+            self.obstacle_forced_turn = blocked_turn
+            self.obstacle_phase = 0
         if (boundary_message and self.boundary_phase in (0, 4) and not
                 (building.inside or building.turn_away or water.risk or water.surrounded
                  or self.river.active or inland is not None or self.shore_direction is not None)):
@@ -313,12 +324,21 @@ class Movement:
             self.boundary_phase = 0
             self.avoid_cache_until = max(self.avoid_cache_until, now + 20)
             self.roam_phase_since = now
+            if blocked_turn in ("A", "D"):
+                # Check the learned edge before resuming a boss or cache
+                # route in the same frame that boundary recovery ends.
+                self.obstacle_pending = True
+                self.obstacle_forced_turn = blocked_turn
         if self.obstacle_pending and self.obstacle_phase in (0, 3, 5):
             blocked_again = (self.obstacle_phase in (3, 5)
                              or now - self.obstacle_last_at < 12)
             self.obstacle_pending = False
             self.obstacle_attempts += 1
-            if blocked_again:
+            if self.obstacle_forced_turn is not None:
+                self.obstacle_turn = self.obstacle_forced_turn
+                self.obstacle_forced_turn = None
+                self.obstacle_retries = 0
+            elif blocked_again:
                 self.obstacle_retries += 1
                 if self.obstacle_retries >= 2:
                     self.obstacle_turn = "A" if self.obstacle_turn == "D" else "D"

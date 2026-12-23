@@ -139,8 +139,9 @@ def map_texture(image: Image.Image) -> np.ndarray | None:
     return np.clip(blue, 2, 60)
 
 
-def map_displacement(before: np.ndarray | None, after: np.ndarray | None) -> float | None:
-    """Return travel in map pixels, ignoring the rotating arrow and the HUD rim."""
+def map_translation(before: np.ndarray | None,
+                    after: np.ndarray | None) -> tuple[float, float] | None:
+    """Return terrain shift in north-up minimap pixels between two frames."""
     if before is None or after is None:
         return None
     core = before[10:-10, 10:-10]
@@ -154,4 +155,15 @@ def map_displacement(before: np.ndarray | None, after: np.ndarray | None) -> flo
     # as evidence of movement or of standing still.
     if not math.isfinite(error) or error / count > 8**2:
         return None
-    return math.hypot(x - 10, y - 10)
+    return float(x - 10), float(y - 10)
+
+
+def map_displacement(before: np.ndarray | None, after: np.ndarray | None) -> float | None:
+    """Return travel in map pixels, ignoring the rotating arrow and the HUD rim."""
+    shift = map_translation(before, after)
+    return None if shift is None else math.hypot(*shift)
+
+
+def map_heading(image: Image.Image) -> tuple[float, float] | None:
+    """Return the player arrow's north-up forward direction."""
+    return _heading(np.asarray(image.convert("RGB")), image.width / 1727, image.height / 1371)

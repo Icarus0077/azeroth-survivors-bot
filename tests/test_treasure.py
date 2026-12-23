@@ -159,6 +159,7 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((healing, frost, other), .9, {"magma totem"}), healing)
         self.assertEqual(choose_card((frost, other), .9, {"magma totem", "healing wave"}), frost)
         self.assertEqual(choose_card((magma, healing), .1, set()), healing)
+        self.assertEqual(choose_card((magma, healing), .4, set()), healing)
 
     def test_incomplete_build_preserves_slots_and_ignores_rarity(self):
         new_legendary = Card(1, "Flame Shock", "LEGENDARY", True, .28, .54)
@@ -206,6 +207,18 @@ class LevelUpTests(unittest.TestCase):
                  TextLine("+24% area", .72, .61, 1))
         self.assertEqual(choose_card((heal, magma), .02, {"healing wave"}, lines), heal)
         self.assertEqual(choose_card((heal, magma), .9, {"healing wave"}, lines), magma)
+
+    def test_low_health_prioritizes_healing_rank_over_legendary_attack(self):
+        heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
+        attack = Card(2, "Frost Shock", "LEGENDARY", False, .72, .54)
+        self.assertEqual(choose_card((heal, attack), .4, self.full_build), heal)
+        self.assertEqual(choose_card((heal, attack), .9, self.full_build), attack)
+
+    def test_low_health_keeps_healing_priority_with_incomplete_build(self):
+        heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
+        magma = Card(2, "Magma Totem", "COMMON", False, .72, .54)
+        lines = (TextLine("+60% area", .72, .61, 1),)
+        self.assertEqual(choose_card((heal, magma), .4, {"healing wave"}, lines), heal)
 
     def test_skips_lightning_bolt_even_with_legendary_or_extra_target(self):
         bolt = Card(1, "Lightning Bolt", "LEGENDARY", False, .28, .54)

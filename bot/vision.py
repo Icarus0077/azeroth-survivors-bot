@@ -297,6 +297,13 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     preferred = set(PREFERRED_SPELLS)
     if any(canonical_spell(card.name) in preferred for card in cards):
         cards = tuple(card for card in cards if canonical_spell(card.name) != "lightning bolt")
+    # A low-health run needs the heal now, regardless of which other
+    # preferred spells are still missing or what rarity an attack has.
+    if health is not None and health < .5:
+        healing = next((card for card in cards
+                        if canonical_spell(card.name) == "healing wave"), None)
+        if healing is not None:
+            return healing
     missing = preferred - (known_spells or set())
     # A NEW SPELL label is direct evidence even if earlier OCR marked it learned.
     missing.update(canonical_spell(card.name) for card in cards
@@ -305,11 +312,6 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         new_preferred = [card for card in cards if card.is_new
                          and canonical_spell(card.name) in missing]
         if new_preferred:
-            if health is not None and health < .25:
-                healing = next((card for card in new_preferred
-                                if canonical_spell(card.name) == "healing wave"), None)
-                if healing is not None:
-                    return healing
             return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(canonical_spell(card.name)))
         # Keep free spell slots for the requested build when no requested new spell appears.
         existing = [card for card in cards if not card.is_new and card.name != "UNKNOWN"]

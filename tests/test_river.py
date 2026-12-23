@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from bot.minimap import map_displacement
+from bot.minimap import map_displacement, map_translation
 from bot.river import RiverEscape
 from bot.terrain import WaterEstimate
 
@@ -26,6 +26,7 @@ class RiverEscapeTests(unittest.TestCase):
         turned[66:95, 66:95] = 60
         self.assertEqual(map_displacement(self.texture, turned), 0)
         self.assertEqual(map_displacement(self.texture, np.roll(turned, 3, axis=0)), 3)
+        self.assertEqual(map_translation(self.texture, np.roll(turned, 3, axis=0)), (0, 3))
         self.assertIsNone(map_displacement(self.texture, np.zeros_like(turned)))
         self.assertIsNone(map_displacement(None, turned))
 
