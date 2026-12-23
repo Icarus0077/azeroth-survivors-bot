@@ -320,7 +320,7 @@ class Movement:
             self.obstacle_attempts += 1
             if blocked_again:
                 self.obstacle_retries += 1
-                if self.obstacle_retries >= 4:
+                if self.obstacle_retries >= 2:
                     self.obstacle_turn = "A" if self.obstacle_turn == "D" else "D"
                     self.obstacle_retries = 0
             else:
@@ -330,10 +330,11 @@ class Movement:
                     self.obstacle_turn = "D" if cache.right > 0 else "A"
                 else:
                     self.obstacle_turn = "D" if self.obstacle_routes % 2 else "A"
-            # A tree needs a short flank; a broad rock face needs a longer
-            # one. Keep to the same side while lengthening the route, then
-            # try the opposite side if that route is still blocked.
-            self.obstacle_steps = 2 + 2 * self.obstacle_retries
+            # Start far enough to pass a tree or a small wall. Widen the
+            # flank once for a rock face, then try the opposite side. Check
+            # the terrain after every step rather than committing to a long
+            # blind walk.
+            self.obstacle_steps = 4 + 2 * self.obstacle_retries
             self.obstacle_phase = 1
             self.obstacle_last_at = now
             self.avoid_cache_until = max(self.avoid_cache_until, now + 10)

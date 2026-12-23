@@ -24,7 +24,10 @@ class ObstacleTracker:
             return False
         self.turn_frames = 0
         self.stalled_frames += 1
-        if self.stalled_frames < 2:
+        # A failed forward probe during an active detour is already evidence
+        # that this flank is blocked. Do not spend another step on the tree or
+        # wall before trying a wider route.
+        if self.stalled_frames < (1 if recovering else 2):
             return False
         self.stalled_frames = 0
         return True

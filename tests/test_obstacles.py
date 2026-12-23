@@ -40,10 +40,10 @@ class ObstacleTrackerTests(unittest.TestCase):
             self.assertFalse(tracker.update(0, False, True))
         self.assertFalse(tracker.update(0, True, True))
 
-    def test_detour_rechecks_after_two_blocked_steps(self):
+    def test_detour_rechecks_after_one_blocked_step(self):
         tracker = ObstacleTracker()
-        self.assertFalse(tracker.update(0, True, True, recovering=True))
         self.assertTrue(tracker.update(0, True, True, recovering=True))
+        self.assertFalse(tracker.update(2, True, True, recovering=True))
 
 
 class WaterStallTrackerTests(unittest.TestCase):
@@ -80,7 +80,7 @@ class RecoveryMovementTests(unittest.TestCase):
                              "obstacle_turn")
             self.keyboard.hold.assert_called_with(VK["D"])
             self.movement._wait.assert_called_with(self.keyboard, .32)
-            for _ in range(2):
+            for _ in range(4):
                 self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache),
                                  "obstacle_detour")
                 self.keyboard.hold.assert_called_with(VK["W"])
@@ -100,20 +100,34 @@ class RecoveryMovementTests(unittest.TestCase):
         with patch.object(self.movement, "_wait", return_value=None):
             self.movement.step(self.keyboard, False, self.dry, None, obstacle_stall=True)
             self.movement.step(self.keyboard, False, self.dry, None)
-            for _ in range(2):
+            for _ in range(4):
                 self.movement.step(self.keyboard, False, self.dry, None)
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
                                                 obstacle_stall=True), "obstacle_backtrack")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
                              "obstacle_turn")
             self.keyboard.hold.assert_called_with(VK["D"])
-            self.assertEqual(self.movement.obstacle_steps, 4)
+            self.assertEqual(self.movement.obstacle_steps, 6)
+
+    def test_failed_first_flank_step_immediately_replans(self):
+        tracker = ObstacleTracker()
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.movement.step(self.keyboard, False, self.dry, None, obstacle_stall=True)
+            self.movement.step(self.keyboard, False, self.dry, None)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
+                             "obstacle_detour")
+            stalled = tracker.update(0, self.movement.walked_forward, True,
+                                     recovering=self.movement.obstacle_phase == 3)
+            self.assertTrue(stalled)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                obstacle_stall=stalled), "obstacle_backtrack")
+            self.assertEqual(self.movement.obstacle_steps, 6)
 
     def test_blocked_forward_probe_starts_a_longer_flank(self):
         with patch.object(self.movement, "_wait", return_value=None):
             self.movement.step(self.keyboard, False, self.dry, None, obstacle_stall=True)
             self.movement.step(self.keyboard, False, self.dry, None)
-            for _ in range(2):
+            for _ in range(4):
                 self.movement.step(self.keyboard, False, self.dry, None)
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
                              "obstacle_realign")
@@ -122,7 +136,7 @@ class RecoveryMovementTests(unittest.TestCase):
                                  "obstacle_probe")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
                                                 obstacle_stall=True), "obstacle_backtrack")
-            self.assertEqual(self.movement.obstacle_steps, 4)
+            self.assertEqual(self.movement.obstacle_steps, 6)
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
                              "obstacle_turn")
             self.keyboard.hold.assert_called_with(VK["D"])
@@ -131,16 +145,15 @@ class RecoveryMovementTests(unittest.TestCase):
         with patch.object(self.movement, "_wait", return_value=None):
             self.movement.step(self.keyboard, False, self.dry, None, obstacle_stall=True)
             self.movement.step(self.keyboard, False, self.dry, None)
-            for attempt in range(4):
+            for attempt in range(3):
                 for _ in range(self.movement.obstacle_steps):
                     self.movement.step(self.keyboard, False, self.dry, None)
                 self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
                                                     obstacle_stall=True), "obstacle_backtrack")
                 self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
                                  "obstacle_turn")
-                self.keyboard.hold.assert_called_with(VK["A" if attempt == 3 else "D"])
-                self.assertEqual(self.movement.obstacle_steps,
-                                 2 if attempt == 3 else 4 + 2 * attempt)
+                self.keyboard.hold.assert_called_with(VK["A" if attempt >= 1 else "D"])
+                self.assertEqual(self.movement.obstacle_steps, 6 if attempt != 1 else 4)
 
     def test_first_detour_uses_cache_side(self):
         left_cache = CacheBearing(30, 20, -20)
