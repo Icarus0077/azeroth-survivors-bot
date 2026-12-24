@@ -166,6 +166,7 @@ def main() -> None:
                     obstacle_tracker.stalled_frames = 0
                     water_stall_tracker.stalled_frames = 0
                     last_movement_result = None
+                    movement.interrupt_cache_seek()
                 now = time.monotonic()
                 if observation.health is not None:
                     last_health = observation.health
@@ -306,8 +307,7 @@ def main() -> None:
                 inland = None if building.inside else bank_turn(image)
                 obstacle_stall = obstacle_tracker.update(
                     displacement, movement.walked_forward,
-                    safe_ground=not (boundary or movement.boundary_phase
-                                     or orange.risk or movement.orange_escaping
+                    safe_ground=not (boundary or movement.boundary_phase in (1, 2, 3)
                                      or water.risk or water.surrounded or movement.river.active
                                      or movement.shore_direction is not None
                                      or building.inside or building.turn_away or inland is not None),

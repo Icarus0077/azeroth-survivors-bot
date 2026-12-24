@@ -282,12 +282,14 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         if name == "healing wave" and known_spells is not None and name not in known_spells:
             points += 8
         if name == "healing wave" and health is not None:
+            rank = re.search(r"\brank\s+(\d+)\b", column)
+            mature = rank is not None and int(rank.group(1)) >= 8
             if health < .25:
-                points += 55
+                points += 8 if mature else 55
             elif health < .5:
-                points += 25
+                points += 5 if mature else 25
             elif health < .7:
-                points += 10
+                points += 2 if mature else 10
         if card.is_new:
             points -= 3
         if name == "unknown":
@@ -298,8 +300,8 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     if any(canonical_spell(card.name) in preferred for card in cards):
         cards = tuple(card for card in cards if canonical_spell(card.name) != "lightning bolt")
     # Learn the heal first, and take its early ranks or explicit cooldown
-    # reductions before attack rarity. Later healing-only ranks still win
-    # whenever health is under pressure.
+    # reductions before attack rarity. A small healing increase at high rank
+    # should not repeatedly displace a large area or damage upgrade.
     healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
     if healing:
         def healing_priority(card: Card) -> float:
@@ -315,7 +317,7 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
                 return 80 + cooldown_gain
             if rank and int(rank.group(1)) < 5:
                 return 60
-            if health is not None and health < .7:
+            if health is not None and health < .7 and (rank is None or int(rank.group(1)) < 8):
                 return 50
             return 0
 

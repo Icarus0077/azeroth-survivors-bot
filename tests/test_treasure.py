@@ -234,6 +234,18 @@ class LevelUpTests(unittest.TestCase):
                  TextLine("Rank 4 » 5 +6% healing", .50, .60, 1))
         self.assertEqual(choose_card((magma, heal), .95, self.full_build, lines), heal)
 
+    def test_high_rank_minor_heal_does_not_displace_large_area_gain(self):
+        searing = Card(1, "Searing Totem", "COMMON", False, .28, .54)
+        area = Card(2, "Fire Nova", "EPIC", False, .50, .54)
+        heal = Card(3, "Healing Wave", "UNCOMMON", False, .72, .54)
+        lines = (TextLine("Rank 3 » 4 -7% cooldown", .28, .61, 1),
+                 TextLine("Rank 1 » 2 +35% area", .50, .61, 1),
+                 TextLine("Rank 12 » 13 +4% healing", .72, .61, 1))
+        self.assertEqual(choose_card((searing, area, heal), .06, self.full_build, lines), area)
+        faster_heal = lines[:-1] + (TextLine("Rank 12 » 13 -7% cooldown", .72, .61, 1),)
+        self.assertEqual(choose_card((searing, area, heal), .06, self.full_build,
+                                     faster_heal), heal)
+
     def test_skips_lightning_bolt_even_with_legendary_or_extra_target(self):
         bolt = Card(1, "Lightning Bolt", "LEGENDARY", False, .28, .54)
         lines = (TextLine("+2 targets", .28, .61, 1),)

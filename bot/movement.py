@@ -58,12 +58,19 @@ class Movement:
         self.orange_direction = "D"
         self.orange_last_exposure = 0.0
         self.orange_clear_frames = 0
+        self.orange_blocked_at = float("-inf")
+        self.orange_blocked_retries = 0
         self.retreating = False
         self.retreat_turn_at = float("-inf")
 
     @property
     def orange_escaping(self) -> bool:
         return self.orange_phase is not None
+
+    def interrupt_cache_seek(self) -> None:
+        """A level-up or treasure menu pauses navigation, not a chest pursuit."""
+        self.cache_best_distance = float("inf")
+        self.cache_progress_at = time.monotonic()
 
     def _wait(self, keyboard: GameKeyboard, seconds: float) -> str | None:
         deadline = time.monotonic() + seconds
@@ -135,10 +142,19 @@ class Movement:
         now = time.monotonic()
         # A retreat decision must survive repeated ground warnings. Those
         # warnings can otherwise keep returning before the health branch runs.
-        if health is not None and health >= .8:
+        if health is not None and health >= .9:
+            if self.retreating:
+                self.retreat_turn_at = float("-inf")
             self.retreating = False
-        elif health is not None and health < .55:
+        elif health is not None and health < .72:
             self.retreating = True
+        if obstacle_stall and self.boundary_phase == 4 and not boundary_message:
+            # A ruin or tree can block an otherwise valid edge escape. Stop
+            # repeating the same boundary turn and route around that object.
+            self.boundary_phase = 0
+            self.boundary_pending = False
+            self.obstacle_pending = True
+            self.obstacle_forced_turn = "A" if self.boundary_turn == "D" else "D"
         if (boundary_message or building.inside or building.turn_away or water.risk
                 or water.surrounded or self.river.active or inland is not None
                 or self.shore_direction is not None or orange.risk
@@ -262,6 +278,21 @@ class Movement:
             self.roam_phase_since = time.monotonic()
             return self._pulse(keyboard, "W", .45, "shore_escape")
         self.shore_direction = None
+        if obstacle_stall and (orange.risk or self.orange_phase is not None):
+            # Turning while holding W does not escape a wall. Back off and
+            # retry on another heading even when a boss warning covers it.
+            self.orange_blocked_retries = (self.orange_blocked_retries + 1
+                                           if now - self.orange_blocked_at < 10 else 1)
+            self.orange_blocked_at = now
+            safer = orange.safer_turn()
+            self.orange_direction = ("A" if safer == "D" else "D") if (
+                self.orange_blocked_retries % 2 == 0 and
+                abs(orange.near_left - orange.near_right) < .2) else safer
+            self.orange_phase = "backtracked"
+            self.orange_phase_at = now
+            self.orange_clear_frames = 0
+            self.cache_best_distance = float("inf")
+            return self._pulse(keyboard, "S", .5, "orange_blocked_retrace")
         if orange.risk:
             edge_turn = (blocked_turn if
                          (self.boundary_pending or self.boundary_phase)

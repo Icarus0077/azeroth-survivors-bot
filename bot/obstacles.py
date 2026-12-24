@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
-@dataclass(frozen=True)
+@dataclass
 class BlockedApproach:
     x: float
     y: float
@@ -13,6 +13,7 @@ class BlockedApproach:
     turn: str
     radius: float
     expires: float
+    armed: bool = False
 
 
 @dataclass
@@ -41,6 +42,9 @@ class NavigationMemory:
         # The map slides opposite to the player's movement.
         self.x -= terrain_shift[0]
         self.y -= terrain_shift[1]
+        for item in self.blocked:
+            if (item.x - self.x)**2 + (item.y - self.y)**2 >= (item.radius + 5)**2:
+                item.armed = True
 
     def remember(self, heading: tuple[float, float] | None, turn: str,
                  now: float, *, boundary: bool = False) -> None:
@@ -61,7 +65,7 @@ class NavigationMemory:
             return None
         self.blocked = [item for item in self.blocked if item.expires > now]
         for item in reversed(self.blocked):
-            if ((item.x - self.x)**2 + (item.y - self.y)**2 < item.radius**2
+            if (item.armed and (item.x - self.x)**2 + (item.y - self.y)**2 < item.radius**2
                     and item.forward[0] * heading[0] + item.forward[1] * heading[1] > .75):
                 return item.turn
         return None

@@ -34,6 +34,9 @@ class BoundaryTrackerTests(unittest.TestCase):
         self.assertFalse(tracker.update((), 0, True))
         self.assertFalse(tracker.update((), 0, True))
         self.assertFalse(tracker.update((), 0, True))
+        self.assertFalse(tracker.update(lines, 2, True))
+        for _ in range(12):
+            self.assertFalse(tracker.update((), 0, True))
         self.assertTrue(tracker.update(lines, 2, True))
 
     def test_ocr_count_fluctuation_does_not_replay_old_warning(self):
@@ -44,9 +47,9 @@ class BoundaryTrackerTests(unittest.TestCase):
         self.assertFalse(tracker.update((first,), 2, True))
         self.assertFalse(tracker.update((first, second), 2, True))
 
-    def test_corner_escape_retries_after_one_blocked_forward_step(self):
+    def test_wall_during_edge_escape_is_not_another_edge_warning(self):
         tracker = BoundaryTracker()
-        self.assertTrue(tracker.update((), 0, True, escaping=True))
+        self.assertFalse(tracker.update((), 0, True, escaping=True))
         self.assertFalse(tracker.update((), 2, True, escaping=True))
 
     def test_old_edge_chat_does_not_hide_a_tree_collision(self):

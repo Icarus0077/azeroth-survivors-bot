@@ -141,6 +141,18 @@ class OrangeMovementTests(unittest.TestCase):
                                                 orange=self.right_hazard), "orange_escape")
             self.keyboard.hold.assert_called_with(VK["W"])
 
+    def test_wall_during_boss_warning_backtracks_and_changes_heading(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.movement.step(self.keyboard, False, self.dry, None,
+                               orange=self.right_hazard)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                orange=self.right_hazard,
+                                                obstacle_stall=True), "orange_blocked_retrace")
+            self.keyboard.hold.assert_called_with(VK["S"])
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                orange=self.right_hazard), "orange_evade")
+            self.keyboard.hold.assert_any_call(VK["A"])
+
     def test_expired_escape_does_not_move_blindly_after_pause(self):
         with patch.object(self.movement, "_wait", return_value=None):
             self.movement.step(self.keyboard, False, self.dry, None, orange=self.right_hazard)
@@ -185,6 +197,11 @@ class OrangeMovementTests(unittest.TestCase):
     def test_critical_health_retreats_before_focusing_foe_or_cache(self):
         with patch.object(self.movement, "_wait", return_value=None):
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
+                                                focus_enemy=True, health=.7), "critical_retreat_turn")
+            self.assertTrue(self.movement.retreating)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
+                                                focus_enemy=True, health=.95), "foe_orbit")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
                                                 focus_enemy=True, health=.02), "critical_retreat_turn")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
                                                 focus_enemy=True, health=.02), "critical_retreat_move")
@@ -192,5 +209,5 @@ class OrangeMovementTests(unittest.TestCase):
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
                                                 focus_enemy=True, health=.7), "critical_retreat_move")
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
-                                                focus_enemy=True, health=.85), "foe_orbit")
+                                                focus_enemy=True, health=.95), "foe_orbit")
             self.assertFalse(self.movement.retreating)

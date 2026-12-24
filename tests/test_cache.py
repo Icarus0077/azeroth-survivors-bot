@@ -89,6 +89,17 @@ class CacheNavigationTests(unittest.TestCase):
             self.assertEqual(movement.last_cache_key, "A")
             self.assertLessEqual(pulse.call_args.args[2], .34)
 
+    def test_level_up_menu_does_not_make_a_nearby_cache_look_stuck(self):
+        movement = Movement(42)
+        keyboard = Mock()
+        dry = WaterEstimate(False, 0, 0, 0, 0)
+        cache = CacheBearing(18, 5, -17)
+        with patch.object(movement, "_wait", return_value=None):
+            self.assertEqual(movement.step(keyboard, False, dry, cache), "cache_seek")
+            movement.cache_progress_at -= 10
+            movement.interrupt_cache_seek()
+            self.assertEqual(movement.step(keyboard, False, dry, cache), "cache_seek")
+
 
 if __name__ == "__main__":
     unittest.main()

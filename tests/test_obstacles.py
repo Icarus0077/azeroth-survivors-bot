@@ -49,16 +49,23 @@ class NavigationMemoryTests(unittest.TestCase):
     def test_remembers_blocked_heading_only_near_the_collision(self):
         memory = NavigationMemory()
         memory.remember((0, -1), "D", 10)
-        self.assertEqual(memory.turn_away((0, -1), 11), "D")
+        # A fresh collision must not trigger the same detour again while the
+        # player is still beside it. Re-arm only after leaving the area.
+        self.assertIsNone(memory.turn_away((0, -1), 11))
         self.assertIsNone(memory.turn_away((0, 1), 11))
         memory.observe((0, 5))
-        self.assertEqual(memory.turn_away((0, -1), 12), "D")
-        memory.observe((0, 7))
+        self.assertIsNone(memory.turn_away((0, -1), 12))
+        memory.observe((0, 13))
         self.assertIsNone(memory.turn_away((0, -1), 13))
+        memory.observe((0, -10))
+        self.assertEqual(memory.turn_away((0, -1), 14), "D")
+        self.assertIsNone(memory.turn_away((0, 1), 14))
 
     def test_edge_memory_lasts_longer_and_lost_position_discards_it(self):
         memory = NavigationMemory()
         memory.remember((1, 0), "A", 10, boundary=True)
+        memory.observe((-24, 0))
+        memory.observe((17, 0))
         self.assertEqual(memory.turn_away((1, 0), 60), "A")
         memory.observe(None)
         self.assertIsNone(memory.turn_away((1, 0), 60))
@@ -201,6 +208,19 @@ class RecoveryMovementTests(unittest.TestCase):
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, self.cache,
                                                 blocked_turn="A"), "obstacle_backtrack")
             self.keyboard.hold.assert_called_with(VK["S"])
+
+    def test_wall_during_boundary_escape_switches_to_obstacle_detour(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.movement.step(self.keyboard, True, self.dry, None)
+            self.movement.step(self.keyboard, False, self.dry, None)
+            self.movement.step(self.keyboard, False, self.dry, None)
+            self.assertEqual(self.movement.boundary_phase, 4)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                obstacle_stall=True), "obstacle_backtrack")
+            self.assertEqual(self.movement.boundary_phase, 0)
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None),
+                             "obstacle_turn")
+            self.keyboard.hold.assert_called_with(VK["A"])
 
     def test_water_overrides_a_remembered_wall(self):
         water = WaterEstimate(True, .8, .9, .2, .4)
