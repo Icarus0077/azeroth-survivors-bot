@@ -252,7 +252,7 @@ def _level_up_stat_score(changes: list[tuple[float, str]]) -> float:
     return points
 
 
-PREFERRED_SPELLS = ("magma totem", "healing wave", "frost shock", "searing totem")
+PREFERRED_SPELLS = ("healing wave", "magma totem", "frost shock", "searing totem")
 
 
 def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None,
@@ -297,13 +297,31 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     preferred = set(PREFERRED_SPELLS)
     if any(canonical_spell(card.name) in preferred for card in cards):
         cards = tuple(card for card in cards if canonical_spell(card.name) != "lightning bolt")
-    # A low-health run needs the heal now, regardless of which other
-    # preferred spells are still missing or what rarity an attack has.
-    if health is not None and health < .5:
-        healing = next((card for card in cards
-                        if canonical_spell(card.name) == "healing wave"), None)
-        if healing is not None:
-            return healing
+    # Learn the heal first, and take its early ranks or explicit cooldown
+    # reductions before attack rarity. Later healing-only ranks still win
+    # whenever health is under pressure.
+    healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
+    if healing:
+        def healing_priority(card: Card) -> float:
+            if card.is_new:
+                return 100
+            column = _card_text(card, lines)
+            changes = _changes(column)
+            cooldown_gain = sum(
+                change if effect.startswith("cooldown reduction") else -change
+                for change, effect in changes if effect.startswith("cooldown"))
+            rank = re.search(r"\brank\s+(\d+)\b", column)
+            if cooldown_gain > 0:
+                return 80 + cooldown_gain
+            if rank and int(rank.group(1)) < 5:
+                return 60
+            if health is not None and health < .7:
+                return 50
+            return 0
+
+        chosen_heal = max(healing, key=lambda card: (healing_priority(card), score(card)))
+        if healing_priority(chosen_heal) > 0:
+            return chosen_heal
     missing = preferred - (known_spells or set())
     # A NEW SPELL label is direct evidence even if earlier OCR marked it learned.
     missing.update(canonical_spell(card.name) for card in cards

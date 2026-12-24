@@ -104,7 +104,7 @@ class LevelUpTests(unittest.TestCase):
              Card(2, "Healing Wave", "UNCOMMON", False, .50, .54),
              Card(3, "Chain Lightning", "COMMON", False, .72, .54))
 
-    def pick(self, area, cooldown, healing="+5% healing"):
+    def pick(self, area, cooldown, healing=""):
         lines = (TextLine(area, .28, .61, 1), TextLine(healing, .50, .61, 1),
                  TextLine(cooldown, .72, .61, 1))
         return choose_card(self.cards, .90, self.full_build, lines).name
@@ -155,7 +155,7 @@ class LevelUpTests(unittest.TestCase):
         healing = Card(2, "Healing Wave", "COMMON", True, .50, .54)
         frost = Card(3, "Frost Shock", "EPIC", True, .72, .54)
         other = Card(4, "Flame Shock", "LEGENDARY", False, .85, .54)
-        self.assertEqual(choose_card((magma, healing, frost, other), .9, set()), magma)
+        self.assertEqual(choose_card((magma, healing, frost, other), .9, set()), healing)
         self.assertEqual(choose_card((healing, frost, other), .9, {"magma totem"}), healing)
         self.assertEqual(choose_card((frost, other), .9, {"magma totem", "healing wave"}), frost)
         self.assertEqual(choose_card((magma, healing), .1, set()), healing)
@@ -206,7 +206,7 @@ class LevelUpTests(unittest.TestCase):
         lines = (TextLine("-6% cooldown", .28, .61, 1),
                  TextLine("+24% area", .72, .61, 1))
         self.assertEqual(choose_card((heal, magma), .02, {"healing wave"}, lines), heal)
-        self.assertEqual(choose_card((heal, magma), .9, {"healing wave"}, lines), magma)
+        self.assertEqual(choose_card((heal, magma), .9, {"healing wave"}, lines), heal)
 
     def test_low_health_prioritizes_healing_rank_over_legendary_attack(self):
         heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
@@ -219,6 +219,20 @@ class LevelUpTests(unittest.TestCase):
         magma = Card(2, "Magma Totem", "COMMON", False, .72, .54)
         lines = (TextLine("+60% area", .72, .61, 1),)
         self.assertEqual(choose_card((heal, magma), .4, {"healing wave"}, lines), heal)
+
+    def test_healing_cooldown_beats_legendary_attack_at_full_health(self):
+        attack = Card(1, "Fire Nova", "LEGENDARY", False, .28, .54)
+        heal = Card(2, "Healing Wave", "COMMON", False, .50, .54)
+        lines = (TextLine("Rank 1 » 2 -23% cooldown +65% damage", .28, .60, 1),
+                 TextLine("Rank 1 » 2 -7% cooldown", .50, .60, 1))
+        self.assertEqual(choose_card((attack, heal), .95, self.full_build, lines), heal)
+
+    def test_early_healing_rank_beats_totem_duration(self):
+        magma = Card(1, "Magma Totem", "UNCOMMON", False, .28, .54)
+        heal = Card(2, "Healing Wave", "COMMON", False, .50, .54)
+        lines = (TextLine("Rank 9 » 10 +21% duration", .28, .60, 1),
+                 TextLine("Rank 4 » 5 +6% healing", .50, .60, 1))
+        self.assertEqual(choose_card((magma, heal), .95, self.full_build, lines), heal)
 
     def test_skips_lightning_bolt_even_with_legendary_or_extra_target(self):
         bolt = Card(1, "Lightning Bolt", "LEGENDARY", False, .28, .54)

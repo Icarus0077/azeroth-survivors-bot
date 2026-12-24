@@ -25,7 +25,8 @@ from bot.mouse import click_client
 from bot.movement import Movement
 from bot.obstacles import NavigationMemory, ObstacleTracker, WaterStallTracker
 from bot.terrain import detect_water
-from bot.vision import Vision, canonical_spell, choose_card, choose_treasure, preferred_jewelry
+from bot.vision import (Vision, canonical_spell, choose_card, choose_treasure,
+                        hud_health_fraction, preferred_jewelry)
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
                         find_game_window, game_is_foreground, restore_from_assistant_window)
 
@@ -125,6 +126,10 @@ def main() -> None:
                     continue
                 water = detect_water(image)
                 orange = detect_orange_hazard(image)
+                if last_state == "playing":
+                    fast_health = hud_health_fraction(image)
+                    if fast_health is not None:
+                        last_health = fast_health
                 escaping = movement.river.active
                 building = detect_building(image, in_river=water.surrounded or escaping)
                 # Boss movement continues through OCR. Stop moving forward as soon

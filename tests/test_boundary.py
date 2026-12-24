@@ -107,6 +107,14 @@ class BoundaryMovementTests(unittest.TestCase):
                              "boundary_turn")
             self.keyboard.hold.assert_called_with(VK["A"])
 
+    def test_remembered_edge_keeps_a_safe_turn_on_return(self):
+        with patch.object(self.movement, "_wait", return_value=None):
+            self.assertEqual(self.movement.step(self.keyboard, True, self.dry, None,
+                                                blocked_turn="A"), "boundary_backtrack")
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                blocked_turn="A"), "boundary_turn")
+            self.keyboard.hold.assert_called_with(VK["A"])
+
     def test_boss_warning_interrupts_corner_escape(self):
         with patch.object(self.movement, "_wait", return_value=None):
             for signal in (True, False, False):

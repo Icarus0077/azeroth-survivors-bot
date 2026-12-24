@@ -133,6 +133,12 @@ class Movement:
              health: float | None = None, obstacle_stall: bool = False,
              water_stall: bool = False, blocked_turn: str | None = None) -> str:
         now = time.monotonic()
+        # A retreat decision must survive repeated ground warnings. Those
+        # warnings can otherwise keep returning before the health branch runs.
+        if health is not None and health >= .8:
+            self.retreating = False
+        elif health is not None and health < .55:
+            self.retreating = True
         if (boundary_message or building.inside or building.turn_away or water.risk
                 or water.surrounded or self.river.active or inland is not None
                 or self.shore_direction is not None or orange.risk
@@ -257,6 +263,9 @@ class Movement:
             return self._pulse(keyboard, "W", .45, "shore_escape")
         self.shore_direction = None
         if orange.risk:
+            edge_turn = (blocked_turn if
+                         (self.boundary_pending or self.boundary_phase)
+                         and blocked_turn in ("A", "D") else None)
             new_hazard = self.orange_phase is None
             exposure = max(orange.underfoot, orange.near_left, orange.near_right, orange.ahead_red)
             worsened = self.orange_phase == "escape" and exposure > self.orange_last_exposure + .18
@@ -264,12 +273,13 @@ class Movement:
             self.orange_clear_frames = 0
             self.orange_phase_at = now
             self.cache_best_distance = float("inf")
-            if new_hazard and walked_forward and orange.underfoot >= .27:
+            if new_hazard and walked_forward and orange.underfoot >= .27 and edge_turn is None:
                 self.orange_direction = orange.safer_turn()
                 self.orange_phase = "backtracked"
                 return self._pulse(keyboard, "S", .35, "orange_retrace")
-            if new_hazard or self.orange_phase == "backtracked" or worsened:
-                self.orange_direction = orange.safer_turn()
+            if (new_hazard or self.orange_phase == "backtracked" or worsened
+                    or orange.underfoot >= .45 or edge_turn is not None):
+                self.orange_direction = edge_turn or orange.safer_turn()
                 self.orange_phase = "escape"
                 self.walked_forward = True
                 return self._moving_pulse(keyboard, self.orange_direction, .35, "orange_evade")
@@ -281,7 +291,7 @@ class Movement:
                 self.orange_phase = None
             else:
                 self.orange_clear_frames += 1
-                if self.orange_clear_frames <= 2:
+                if self.orange_clear_frames <= 4:
                     self.walked_forward = True
                     if self.orange_phase == "backtracked":
                         self.orange_phase = "escape"
@@ -297,7 +307,8 @@ class Movement:
                 # points back at the first wall and creates a two-wall loop.
                 self.boundary_turn_seconds = .32
             else:
-                self.boundary_turn = "D" if self.boundary_attempts % 2 else "A"
+                self.boundary_turn = (blocked_turn if blocked_turn in ("A", "D") else
+                                      "D" if self.boundary_attempts % 2 else "A")
                 self.boundary_turn_seconds = .62
             self.boundary_escape_steps = 6
             self.boundary_phase = 1
@@ -383,10 +394,6 @@ class Movement:
                 return self._moving_pulse(keyboard, None, .45, "obstacle_probe")
             self.obstacle_phase = 0
             self.roam_phase_since = now
-        if health is not None and health >= .55:
-            self.retreating = False
-        elif health is not None and health < .35:
-            self.retreating = True
         if self.retreating:
             # Keep moving away from a close fight while passive healing has
             # time to work. Terrain and ground warnings above still take priority.
