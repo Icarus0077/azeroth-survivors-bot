@@ -253,10 +253,11 @@ def _level_up_stat_score(changes: list[tuple[float, str]]) -> float:
 
 
 PREFERRED_SPELLS = ("healing wave", "magma totem", "frost shock", "searing totem")
+TOTEM_SPELLS = {"magma totem", "searing totem"}
 
 
 def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None,
-                lines: tuple[TextLine, ...] = ()) -> Card:
+                lines: tuple[TextLine, ...] = (), game_seconds: int | None = None) -> Card:
     """Learn the requested spells first, then weigh rarity and useful upgrades."""
     priorities = {
         "magma totem": 36,
@@ -269,6 +270,22 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     }
     rarity_points = {"UNKNOWN": 0, "COMMON": 0, "UNCOMMON": 4, "RARE": 8, "EPIC": 13, "LEGENDARY": 20}
 
+    def totem_growth(card: Card, changes: list[tuple[float, str]] | None = None) -> float:
+        # Totems cast automatically. Faster casts increase placements during
+        # a run; longer duration keeps more on the field as waves grow.
+        if (game_seconds is None or game_seconds < 240 or
+                (health is not None and health < .55) or
+                canonical_spell(card.name) not in TOTEM_SPELLS):
+            return 0
+        if changes is None:
+            changes = _changes(_card_text(card, lines))
+        cooldown = sum(max(0, change if effect.startswith("cooldown reduction") else -change)
+                       for change, effect in changes if effect.startswith("cooldown"))
+        duration = sum(max(0, change) for change, effect in changes if re.match(
+            r"(?:(?:spell|totem|effect|buff)s?\s+)?duration\b", effect))
+        stage = min(3, game_seconds // 240)
+        return min(45, stage * (2 * cooldown + .5 * duration))
+
     def score(card: Card, include_rarity: bool = True) -> float:
         name = canonical_spell(card.name)
         points = priorities.get(name, 5)
@@ -279,6 +296,7 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         points += _extra_target_score(column)
         points += _spell_bonus_score(changes)
         points += _level_up_stat_score(changes)
+        points += totem_growth(card, changes)
         if name == "healing wave" and known_spells is not None and name not in known_spells:
             points += 8
         if name == "healing wave" and health is not None:
@@ -338,7 +356,13 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         return max(existing or cards, key=lambda card: score(card, include_rarity=False))
     legendary = [card for card in cards if card.rarity == "LEGENDARY" and card.name != "UNKNOWN"]
     if legendary:
-        return max(legendary, key=score)
+        best_legendary = max(legendary, key=score)
+        growing_totems = [card for card in cards if totem_growth(card) > 0]
+        if growing_totems:
+            best_totem = max(growing_totems, key=score)
+            if score(best_totem) >= score(best_legendary) + 8:
+                return best_totem
+        return best_legendary
     # Do not keep upgrading attacks while leaving the last spell slot empty
     # if the game explicitly offers a first Healing Wave for that slot.
     for card in cards:

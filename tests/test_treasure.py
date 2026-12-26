@@ -246,6 +246,30 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((searing, area, heal), .06, self.full_build,
                                      faster_heal), heal)
 
+    def test_totem_cooldown_gains_weight_as_the_run_gets_harder(self):
+        magma = Card(1, "Magma Totem", "COMMON", False, .28, .54)
+        frost = Card(2, "Frost Shock", "LEGENDARY", False, .72, .54)
+        lines = (TextLine("Rank 8 » 9 -10% cooldown", .28, .61, 1),
+                 TextLine("Rank 8 » 9 +5% damage", .72, .61, 1))
+        self.assertEqual(choose_card((magma, frost), .9, self.full_build, lines,
+                                     game_seconds=60), frost)
+        self.assertEqual(choose_card((magma, frost), .9, self.full_build, lines,
+                                     game_seconds=480), magma)
+        self.assertEqual(choose_card((magma, frost), .4, self.full_build, lines,
+                                     game_seconds=480), frost)
+
+    def test_later_totem_duration_can_win_but_heal_cooldown_stays_first(self):
+        searing = Card(1, "Searing Totem", "COMMON", False, .28, .54)
+        frost = Card(2, "Frost Shock", "LEGENDARY", False, .50, .54)
+        heal = Card(3, "Healing Wave", "COMMON", False, .72, .54)
+        lines = (TextLine("Rank 8 » 9 +20% duration", .28, .61, 1),
+                 TextLine("Rank 8 » 9 +5% damage", .50, .61, 1),
+                 TextLine("Rank 8 » 9 -5% cooldown", .72, .61, 1))
+        self.assertEqual(choose_card((searing, frost), .9, self.full_build, lines,
+                                     game_seconds=720), searing)
+        self.assertEqual(choose_card((searing, frost, heal), .9, self.full_build,
+                                     lines, game_seconds=720), heal)
+
     def test_skips_lightning_bolt_even_with_legendary_or_extra_target(self):
         bolt = Card(1, "Lightning Bolt", "LEGENDARY", False, .28, .54)
         lines = (TextLine("+2 targets", .28, .61, 1),)

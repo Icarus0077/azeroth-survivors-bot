@@ -241,12 +241,13 @@ def main() -> None:
                         known_spells.update(canonical_spell(card.name) for card in observation.cards
                                             if card.name != "UNKNOWN" and not card.is_new)
                     if now - last_click > 0.8:
-                        card = (choose_card(observation.cards, last_health, known_spells, observation.lines)
+                        card = (choose_card(observation.cards, last_health, known_spells,
+                                            observation.lines, game_seconds=last_game_seconds)
                                 if observation.state == "level_up" else
                                 choose_treasure(observation.cards, observation.lines, known_items))
                         item = preferred_jewelry(card, observation.lines) if observation.state == "treasure" else None
                         log("card", number=card.number, name=card.name, rarity=card.rarity,
-                            screen=observation.state, item=item,
+                            screen=observation.state, item=item, game_seconds=last_game_seconds,
                             choices=[c.__dict__ for c in observation.cards])
                         if click_client(hwnd, round(image.width * card.x), round(image.height * card.y)):
                             if observation.state == "level_up" and card.name != "UNKNOWN":
