@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 
 
 @dataclass
@@ -14,6 +15,14 @@ class BlockedApproach:
     radius: float
     expires: float
     armed: bool = False
+    boundary: bool = False
+
+
+@dataclass(frozen=True)
+class Avoidance:
+    heading: tuple[float, float]
+    boundary: bool
+    turn: str
 
 
 @dataclass
@@ -47,25 +56,67 @@ class NavigationMemory:
                 item.armed = True
 
     def remember(self, heading: tuple[float, float] | None, turn: str,
-                 now: float, *, boundary: bool = False) -> None:
-        if heading is None or self.missed_translations:
-            return
-        radius = 18.0 if boundary else 11.0
-        lifetime = 90.0 if boundary else 45.0
-        approach = BlockedApproach(self.x, self.y, heading, turn, radius, now + lifetime)
+                 now: float, *, boundary: bool = False) -> bool:
+        # A single failed map match can happen on the very frame that shows
+        # the collision. Its position is slightly stale but still useful with
+        # the buffer around each blocked patch.
+        if heading is None or self.missed_translations > 1:
+            return False
+        radius = 36.0 if boundary else 20.0
+        lifetime = 2700.0 if boundary else 600.0
+        approach = BlockedApproach(self.x, self.y, heading, turn, radius,
+                                   now + lifetime, boundary=boundary)
         self.blocked = [item for item in self.blocked
                         if item.expires > now and not (
                             (item.x - self.x)**2 + (item.y - self.y)**2 < 16
                             and item.forward[0] * heading[0] + item.forward[1] * heading[1] > .75)]
         self.blocked.append(approach)
-        self.blocked = self.blocked[-16:]
+        self.blocked = self.blocked[-64:]
+        return True
+
+    def avoid(self, heading: tuple[float, float] | None, now: float) -> Avoidance | None:
+        """Turn away before walking into a recently found edge or solid hill."""
+        if heading is None or self.missed_translations:
+            return None
+        self.blocked = [item for item in self.blocked if item.expires > now]
+        threats: list[tuple[float, tuple[float, float], BlockedApproach]] = []
+        for item in reversed(self.blocked):
+            dx, dy = self.x - item.x, self.y - item.y
+            distance = math.hypot(dx, dy)
+            if distance >= item.radius:
+                continue
+            if distance > 4:
+                away = dx / distance, dy / distance
+                # Only intervene when the current route leads back into the
+                # blocked patch. Let tangential routes pass beside it.
+                if heading[0] * away[0] + heading[1] * away[1] > -.35:
+                    continue
+            else:
+                if heading[0] * item.forward[0] + heading[1] * item.forward[1] < .35:
+                    continue
+                away = -item.forward[0], -item.forward[1]
+            threats.append((distance, away, item))
+        if not threats:
+            return None
+        # A hill can sit beside a zone edge. Steer between their safe sides
+        # instead of allowing the latest collision to point into the other.
+        dx = dy = 0.0
+        for distance, away, item in threats:
+            weight = 1 - distance / item.radius
+            dx += weight * away[0]
+            dy += weight * away[1]
+        length = math.hypot(dx, dy)
+        nearest = min(threats, key=lambda threat: threat[0])
+        target = ((dx / length, dy / length) if length > .1 else nearest[1])
+        return Avoidance(target, any(item.boundary for _, _, item in threats), nearest[2].turn)
 
     def turn_away(self, heading: tuple[float, float] | None, now: float) -> str | None:
         if heading is None or self.missed_translations:
             return None
         self.blocked = [item for item in self.blocked if item.expires > now]
         for item in reversed(self.blocked):
-            if (item.armed and (item.x - self.x)**2 + (item.y - self.y)**2 < item.radius**2
+            if (not item.boundary and item.armed
+                    and (item.x - self.x)**2 + (item.y - self.y)**2 < item.radius**2
                     and item.forward[0] * heading[0] + item.forward[1] * heading[1] > .75):
                 return item.turn
         return None

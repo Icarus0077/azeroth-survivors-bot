@@ -150,8 +150,10 @@ class OrangeMovementTests(unittest.TestCase):
                                                 obstacle_stall=True), "orange_blocked_retrace")
             self.keyboard.hold.assert_called_with(VK["S"])
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
-                                                orange=self.right_hazard), "orange_evade")
+                                                orange=self.right_hazard), "orange_blocked_turn")
             self.keyboard.hold.assert_any_call(VK["A"])
+            self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
+                                                orange=self.right_hazard), "orange_escape")
 
     def test_expired_escape_does_not_move_blindly_after_pause(self):
         with patch.object(self.movement, "_wait", return_value=None):

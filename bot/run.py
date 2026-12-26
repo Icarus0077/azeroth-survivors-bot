@@ -324,7 +324,9 @@ def main() -> None:
                 if water_stall:
                     log("bank_stall", timer=observation.timer, zone=boss_route.zone,
                         displacement=round(displacement, 1))
-                blocked_turn = navigation.turn_away(heading, now)
+                avoidance = navigation.avoid(heading, now)
+                blocked_turn = (navigation.turn_away(heading, now)
+                                if avoidance is None else None)
                 # The Gold >= cache rule is identical in every zone. Terrain,
                 # danger and boss branches still decide when pursuit is safe.
                 was_inside = movement.inside
@@ -338,7 +340,8 @@ def main() -> None:
                                                 obstacle_stall=obstacle_stall,
                                                 water_stall=water_stall,
                                                 blocked_turn=blocked_turn,
-                                                heading=heading)
+                                                heading=heading,
+                                                avoidance=avoidance)
                 last_movement_result = movement_result
                 if movement_result == "stop":
                     outcome = "stopped_f8"
@@ -363,13 +366,23 @@ def main() -> None:
                         health=observation.health, zone=boss_route.zone,
                         attempt=movement.boundary_attempts)
                     if movement_result == "boundary_backtrack":
-                        navigation.remember(heading, movement.boundary_turn, now, boundary=True)
+                        saved = navigation.remember(heading, movement.boundary_turn, now,
+                                                    boundary=True)
+                        log("navigation_mark", timer=observation.timer, terrain="boundary",
+                            saved=saved, x=round(navigation.x, 1), y=round(navigation.y, 1))
+                if movement_result.startswith("memory_avoid_"):
+                    log("memory_avoidance", action=movement_result, timer=observation.timer,
+                        zone=boss_route.zone,
+                        terrain="boundary" if movement.memory_avoidance and movement.memory_avoidance.boundary
+                        else "obstacle")
                 if movement_result.startswith("obstacle_"):
                     log("obstacle_recovery", action=movement_result, timer=observation.timer,
                         zone=boss_route.zone, attempt=movement.obstacle_attempts,
                         remembered=bool(blocked_turn and not obstacle_stall))
                     if movement_result == "obstacle_backtrack":
-                        navigation.remember(heading, movement.obstacle_turn, now)
+                        saved = navigation.remember(heading, movement.obstacle_turn, now)
+                        log("navigation_mark", timer=observation.timer, terrain="obstacle",
+                            saved=saved, x=round(navigation.x, 1), y=round(navigation.y, 1))
                 if movement_result == "bank_retrace":
                     log("bank_retrace", timer=observation.timer, zone=boss_route.zone,
                         displacement=None if displacement is None else round(displacement, 1))
