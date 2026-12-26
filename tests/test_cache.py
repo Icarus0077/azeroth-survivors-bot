@@ -100,6 +100,25 @@ class CacheNavigationTests(unittest.TestCase):
             movement.interrupt_cache_seek()
             self.assertEqual(movement.step(keyboard, False, dry, cache), "cache_seek")
 
+    def test_close_cache_gets_two_short_detours_before_being_skipped(self):
+        movement = Movement(42)
+        keyboard = Mock()
+        dry = WaterEstimate(False, 0, 0, 0, 0)
+        cache = CacheBearing(17, 15, 8)
+        with patch.object(movement, "_wait", return_value=None):
+            self.assertEqual(movement.step(keyboard, False, dry, cache), "cache_seek")
+            movement.cache_progress_at -= 7
+            self.assertEqual(movement.step(keyboard, False, dry, cache), "cache_detour")
+            keyboard.hold.assert_any_call(VK["D"])
+            self.assertEqual(movement.step(keyboard, False, dry, cache), "cache_seek")
+            movement.cache_progress_at -= 7
+            self.assertEqual(movement.step(keyboard, False, dry, cache), "cache_detour")
+            keyboard.hold.assert_any_call(VK["A"])
+            self.assertEqual(movement.step(keyboard, False, dry, cache), "cache_seek")
+            movement.cache_progress_at -= 7
+            self.assertEqual(movement.step(keyboard, False, dry, cache), "cache_stuck")
+            self.assertGreater(movement.avoid_cache_until, movement.cache_progress_at)
+
 
 if __name__ == "__main__":
     unittest.main()

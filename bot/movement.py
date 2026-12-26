@@ -47,6 +47,7 @@ class Movement:
         self.last_cache_key: str | None = None
         self.cache_best_distance = float("inf")
         self.cache_progress_at = time.monotonic()
+        self.cache_detours = 0
         self.roam_phase = 0
         self.roam_phase_since = time.monotonic()
         self.walked_forward = False
@@ -75,6 +76,7 @@ class Movement:
         """A level-up or treasure menu pauses navigation, not a chest pursuit."""
         self.cache_best_distance = float("inf")
         self.cache_progress_at = time.monotonic()
+        self.cache_detours = 0
 
     def _wait(self, keyboard: GameKeyboard, seconds: float) -> str | None:
         deadline = time.monotonic() + seconds
@@ -535,14 +537,27 @@ class Movement:
         if cache is not None and time.monotonic() > self.avoid_cache_until:
             now = time.monotonic()
             if cache.distance < self.cache_best_distance - 1.5 or cache.distance > self.cache_best_distance + 18:
+                if (math.isfinite(self.cache_best_distance)
+                        and (cache.distance < self.cache_best_distance - 1.5
+                             or cache.distance > self.cache_best_distance + 18)):
+                    self.cache_detours = 0
                 self.cache_best_distance = cache.distance
                 self.cache_progress_at = now
             elif now - self.cache_progress_at > 6:
-                self.avoid_cache_until = now + 12
+                self.cache_detours += 1
                 self.cache_best_distance = float("inf")
                 self.cache_progress_at = now
                 self.roam_phase_since = now
                 side = "A" if cache.right < 0 else "D"
+                if cache.distance < 25 and self.cache_detours <= 2:
+                    # Near a chest, orbit its marker and reacquire it instead
+                    # of abandoning the only affordable cache on the map.
+                    if self.cache_detours == 2:
+                        side = "D" if side == "A" else "A"
+                    self.walked_forward = True
+                    return self._moving_pulse(keyboard, side, .45, "cache_detour")
+                self.cache_detours = 0
+                self.avoid_cache_until = now + 12
                 return self._pulse(keyboard, side, .5, "cache_stuck")
             # Face the route before approaching a cache. Backing toward a
             # marker can cross an unseen doorway behind the camera.

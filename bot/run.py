@@ -21,6 +21,7 @@ from bot.focus import FoeFocus
 from bot.game_clock import GameClock
 from bot.hazards import detect_orange_hazard
 from bot.minimap import CacheBudget, bank_turn, find_cache, map_heading, map_texture, map_translation
+from bot.memory import BotMemory, defeat_cause
 from bot.mouse import click_client
 from bot.movement import Movement
 from bot.obstacles import NavigationMemory, ObstacleTracker, WaterStallTracker
@@ -57,6 +58,7 @@ def main() -> None:
     boundary_tracker = BoundaryTracker()
     obstacle_tracker = ObstacleTracker()
     navigation = NavigationMemory()
+    memory = BotMemory(args.artifacts.parent / "bot_memory.json")
     water_stall_tracker = WaterStallTracker()
     foe_focus = FoeFocus()
     boss_route = BossRoute()
@@ -78,6 +80,7 @@ def main() -> None:
     last_health: float | None = None
     last_game_seconds = 0
     previous_terrain = None
+    last_relocalize = float("-inf")
     last_movement_result: str | None = None
     fast_dodge_armed = True
     cache_budget = CacheBudget()
@@ -86,6 +89,8 @@ def main() -> None:
     outcome = "timeout"
     log("start", hwnd="background_brave" if isinstance(hwnd, CdpSession) else hwnd,
         directory=str(run_dir.resolve()))
+    if memory.error:
+        log("memory_error", error=memory.error)
     try:
         with mss.MSS() as grabber, GameKeyboard(hwnd) as keyboard:
             while time.monotonic() - start < args.max_seconds:
@@ -95,6 +100,8 @@ def main() -> None:
                 if not game_is_foreground(hwnd):
                     keyboard.release_all()
                     previous_terrain = None
+                    memory.save_navigation(navigation, time.monotonic())
+                    memory.unbind()
                     navigation.reset()
                     obstacle_tracker.stalled_frames = 0
                     water_stall_tracker.stalled_frames = 0
@@ -116,6 +123,8 @@ def main() -> None:
                 except RuntimeError:
                     keyboard.release_all()
                     previous_terrain = None
+                    memory.save_navigation(navigation, time.monotonic())
+                    memory.unbind()
                     navigation.reset()
                     obstacle_tracker.stalled_frames = 0
                     water_stall_tracker.stalled_frames = 0
@@ -220,6 +229,11 @@ def main() -> None:
                 if observation.state in ("victory", "defeat"):
                     keyboard.release_all()
                     outcome = observation.state
+                    if outcome == "defeat":
+                        cause = defeat_cause(observation.lines)
+                        if cause:
+                            log("defeat_cause", attack=cause[0], enemy=cause[1],
+                                timer=observation.timer)
                     break
                 if observation.state in ("menu", "main_menu", "armory", "armory_character", "left_run"):
                     keyboard.release_all()
@@ -258,6 +272,12 @@ def main() -> None:
                     time.sleep(0.25)
                     continue
                 if observation.state == "ready":
+                    ready_terrain = map_texture(image)
+                    if not memory.bound:
+                        loaded = memory.bind(boss_route.zone, ready_terrain, navigation, now)
+                        if loaded:
+                            log("memory_loaded", **loaded)
+                    previous_terrain = ready_terrain
                     keyboard.tap(VK["W"], 0.3)
                     movement.walked_forward = True
                     time.sleep(0.2)
@@ -289,10 +309,26 @@ def main() -> None:
                     log("foe_focus", event=focus_event, target=foe_focus.name or previous_foe,
                         timer=observation.timer)
                 terrain = map_texture(image)
+                if not memory.bound:
+                    loaded = memory.bind(boss_route.zone, terrain, navigation, now)
+                    if loaded:
+                        log("memory_loaded", **loaded)
+                        previous_terrain = terrain
                 translation = map_translation(previous_terrain, terrain)
                 displacement = None if translation is None else math.hypot(*translation)
                 previous_terrain = terrain
                 navigation.observe(translation)
+                if (navigation.missed_translations >= 2 and terrain is not None
+                        and memory.bound and now - last_relocalize >= 8):
+                    # The old coordinate frame is no longer trustworthy.
+                    # Match the current minimap to a known area, or start a
+                    # new local area while retaining the earlier one on disk.
+                    memory.unbind()
+                    loaded = memory.bind(boss_route.zone, terrain, navigation, now)
+                    if loaded:
+                        log("memory_relocalized", **loaded)
+                        previous_terrain = terrain
+                        last_relocalize = now
                 heading = map_heading(image)
                 boundary = boundary_tracker.update(observation.lines, displacement,
                                                    movement.walked_forward,
@@ -321,6 +357,14 @@ def main() -> None:
                 if obstacle_stall:
                     log("obstacle_stall", timer=observation.timer, zone=boss_route.zone,
                         displacement=round(displacement, 1))
+                    # A red attack can take priority over the ordinary
+                    # obstacle detour. The collision still belongs in memory.
+                    obstacle_turn = orange.safer_turn() if orange.risk else movement.obstacle_turn
+                    saved = navigation.remember(heading, obstacle_turn, now)
+                    persisted = memory.save_navigation(navigation, now) if saved else False
+                    log("navigation_mark", timer=observation.timer, terrain="obstacle",
+                        saved=saved, persisted=persisted,
+                        x=round(navigation.x, 1), y=round(navigation.y, 1))
                 if water_stall:
                     log("bank_stall", timer=observation.timer, zone=boss_route.zone,
                         displacement=round(displacement, 1))
@@ -368,8 +412,10 @@ def main() -> None:
                     if movement_result == "boundary_backtrack":
                         saved = navigation.remember(heading, movement.boundary_turn, now,
                                                     boundary=True)
+                        persisted = memory.save_navigation(navigation, now) if saved else False
                         log("navigation_mark", timer=observation.timer, terrain="boundary",
-                            saved=saved, x=round(navigation.x, 1), y=round(navigation.y, 1))
+                            saved=saved, persisted=persisted,
+                            x=round(navigation.x, 1), y=round(navigation.y, 1))
                 if movement_result.startswith("memory_avoid_"):
                     log("memory_avoidance", action=movement_result, timer=observation.timer,
                         zone=boss_route.zone,
@@ -381,8 +427,10 @@ def main() -> None:
                         remembered=bool(blocked_turn and not obstacle_stall))
                     if movement_result == "obstacle_backtrack":
                         saved = navigation.remember(heading, movement.obstacle_turn, now)
+                        persisted = memory.save_navigation(navigation, now) if saved else False
                         log("navigation_mark", timer=observation.timer, terrain="obstacle",
-                            saved=saved, x=round(navigation.x, 1), y=round(navigation.y, 1))
+                            saved=saved, persisted=persisted,
+                            x=round(navigation.x, 1), y=round(navigation.y, 1))
                 if movement_result == "bank_retrace":
                     log("bank_retrace", timer=observation.timer, zone=boss_route.zone,
                         displacement=None if displacement is None else round(displacement, 1))
@@ -414,8 +462,8 @@ def main() -> None:
                     log("cache_seek", key=movement.last_cache_key, distance=round(cache.distance, 1),
                         forward=round(cache.forward, 1), right=round(cache.right, 1),
                         gold=cache_budget.gold, cost=cache_budget.cost)
-                if movement_result == "cache_stuck" and cache is not None:
-                    log("cache_stuck", distance=round(cache.distance, 1),
+                if movement_result in ("cache_stuck", "cache_detour") and cache is not None:
+                    log(movement_result, distance=round(cache.distance, 1),
                         forward=round(cache.forward, 1), right=round(cache.right, 1),
                         gold=cache_budget.gold, cost=cache_budget.cost)
             if outcome in ("victory", "defeat"):
@@ -430,6 +478,17 @@ def main() -> None:
         raise
     finally:
         log("end", outcome=outcome, elapsed=round(time.monotonic()-start, 1))
+        memory.save_navigation(navigation, time.monotonic())
+        try:
+            report = memory.record_run(log_path)
+            log("memory_report", zone=report["zone"], issues=report["issues"],
+                file=str(run_dir / "summary.json"))
+            if report["issues"]:
+                print("Botanalyse: " + " ".join(report["issues"]), flush=True)
+            if memory.error:
+                log("memory_error", error=memory.error)
+        except (OSError, ValueError) as exc:
+            log("memory_error", error=str(exc))
         if isinstance(hwnd, CdpSession):
             hwnd.close()
 

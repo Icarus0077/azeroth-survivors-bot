@@ -27,12 +27,14 @@ class Avoidance:
 
 @dataclass
 class NavigationMemory:
-    """Avoid revisiting a recently observed collision from the same heading."""
+    """Avoid revisiting a recently observed collision on the local minimap."""
 
     x: float = 0.0
     y: float = 0.0
     missed_translations: int = 0
     blocked: list[BlockedApproach] = field(default_factory=list)
+    boundary_radius: float = 36.0
+    obstacle_radius: float = 20.0
 
     def reset(self) -> None:
         self.x = self.y = 0.0
@@ -62,7 +64,7 @@ class NavigationMemory:
         # the buffer around each blocked patch.
         if heading is None or self.missed_translations > 1:
             return False
-        radius = 36.0 if boundary else 20.0
+        radius = self.boundary_radius if boundary else self.obstacle_radius
         lifetime = 2700.0 if boundary else 600.0
         approach = BlockedApproach(self.x, self.y, heading, turn, radius,
                                    now + lifetime, boundary=boundary)
@@ -83,26 +85,38 @@ class NavigationMemory:
         for item in reversed(self.blocked):
             dx, dy = self.x - item.x, self.y - item.y
             distance = math.hypot(dx, dy)
-            if distance >= item.radius:
-                continue
-            if distance > 4:
-                away = dx / distance, dy / distance
-                # Only intervene when the current route leads back into the
-                # blocked patch. Let tangential routes pass beside it.
-                if heading[0] * away[0] + heading[1] * away[1] > -.35:
-                    continue
-            else:
-                if heading[0] * item.forward[0] + heading[1] * item.forward[1] < .35:
+            if item.boundary:
+                # The game edge continues sideways beyond the exact point of
+                # contact. Treat a confirmed hit as a local border segment.
+                inland = -(dx * item.forward[0] + dy * item.forward[1])
+                lateral = abs(dx * item.forward[1] - dy * item.forward[0])
+                if (not -5 <= inland < item.radius or lateral > 80
+                        or heading[0] * item.forward[0]
+                        + heading[1] * item.forward[1] < .25):
                     continue
                 away = -item.forward[0], -item.forward[1]
-            threats.append((distance, away, item))
+                weight_distance = max(0.0, inland) + lateral * .12
+            else:
+                if distance >= item.radius:
+                    continue
+                if distance > 4:
+                    away = dx / distance, dy / distance
+                    # Tangential routes can pass beside a solid object.
+                    if heading[0] * away[0] + heading[1] * away[1] > -.35:
+                        continue
+                else:
+                    if heading[0] * item.forward[0] + heading[1] * item.forward[1] < .35:
+                        continue
+                    away = -item.forward[0], -item.forward[1]
+                weight_distance = distance
+            threats.append((weight_distance, away, item))
         if not threats:
             return None
         # A hill can sit beside a zone edge. Steer between their safe sides
         # instead of allowing the latest collision to point into the other.
         dx = dy = 0.0
         for distance, away, item in threats:
-            weight = 1 - distance / item.radius
+            weight = max(.1, 1 - distance / item.radius)
             dx += weight * away[0]
             dy += weight * away[1]
         length = math.hypot(dx, dy)

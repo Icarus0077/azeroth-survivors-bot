@@ -1,0 +1,130 @@
+"""Persist only verified terrain lessons, and diagnose runs from their logs."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+
+from bot.memory import BotMemory, defeat_cause, diagnose_run
+from bot.obstacles import NavigationMemory
+from bot.vision import TextLine
+
+
+def shifted(image: np.ndarray, dx: int, dy: int) -> np.ndarray:
+    result = np.zeros_like(image)
+    result[max(0, dy):min(161, 161 + dy), max(0, dx):min(161, 161 + dx)] = image[
+        max(0, -dy):min(161, 161 - dy), max(0, -dx):min(161, 161 - dx)]
+    return result
+
+
+class BotMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.path = self.root / "bot_memory.json"
+        self.terrain = np.random.default_rng(42).integers(10, 50, (161, 161), dtype=np.uint8)
+
+    def test_verified_area_restores_an_edge_across_runs(self):
+        first = BotMemory(self.path)
+        navigation = NavigationMemory()
+        self.assertEqual(first.bind("Feralas", self.terrain, navigation, 10)["status"], "new_area")
+        navigation.remember((1, 0), "A", 10, boundary=True)
+        self.assertTrue(first.save_navigation(navigation, 10))
+
+        second = BotMemory(self.path)
+        restored = NavigationMemory()
+        result = second.bind("Feralas", shifted(self.terrain, 2, -3), restored, 20)
+        self.assertEqual(result["status"], "loaded")
+        self.assertEqual(result["marks"], 1)
+        self.assertEqual((restored.x, restored.y), (-2, 3))
+        self.assertTrue(restored.avoid((.6, -.8), 20).boundary)
+
+    def test_other_zone_and_other_terrain_do_not_inherit_the_wrong_marks(self):
+        first = BotMemory(self.path)
+        navigation = NavigationMemory()
+        first.bind("Feralas", self.terrain, navigation, 10)
+        navigation.remember((1, 0), "D", 10, boundary=True)
+        first.save_navigation(navigation, 10)
+
+        other_zone = BotMemory(self.path)
+        result = other_zone.bind("Arathi Basin", self.terrain, NavigationMemory(), 20)
+        self.assertEqual(result["marks"], 0)
+        other_terrain = np.random.default_rng(101).integers(10, 50, (161, 161), dtype=np.uint8)
+        different_start = BotMemory(self.path)
+        result = different_start.bind("Feralas", other_terrain, NavigationMemory(), 30)
+        self.assertEqual(result["status"], "new_area")
+        self.assertEqual(result["marks"], 0)
+
+    def test_corrupt_memory_is_preserved(self):
+        self.path.write_text("{broken", encoding="utf-8")
+        store = BotMemory(self.path)
+        self.assertIsNotNone(store.error)
+        self.assertIsNone(store.bind("Feralas", self.terrain, NavigationMemory(), 10))
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "{broken")
+
+    def test_rebind_after_lost_tracking_recovers_saved_lesson(self):
+        store = BotMemory(self.path)
+        navigation = NavigationMemory()
+        store.bind("Feralas", self.terrain, navigation, 10)
+        navigation.remember((1, 0), "A", 10, boundary=True)
+        store.save_navigation(navigation, 10)
+        store.unbind()
+        navigation.reset()
+        restored = store.bind("Feralas", self.terrain, navigation, 30)
+        self.assertEqual(restored["status"], "loaded")
+        self.assertEqual(restored["marks"], 1)
+
+    def test_run_diagnosis_is_saved_and_widens_future_buffers(self):
+        run = self.root / "runs" / "20261226-180103"
+        run.mkdir(parents=True)
+        log_path = run / "events.jsonl"
+        records = [
+            {"kind": "boss_route", "event": "zone", "zone": "Feralas"},
+            *({"kind": "boundary_warning", "timer": "02:00"} for _ in range(4)),
+            *({"kind": "obstacle_stall", "timer": "02:30"} for _ in range(3)),
+            {"kind": "frame", "timer": "03:00", "gold": 100, "cache_cost": 45,
+             "health": .4},
+            {"kind": "defeat_cause", "attack": "Melee", "enemy": "Longtooth Runner"},
+            {"kind": "end", "outcome": "defeat", "elapsed": 220.0},
+        ]
+        log_path.write_text("".join(json.dumps(record) + "\n" for record in records),
+                            encoding="utf-8")
+        report = diagnose_run(log_path)
+        self.assertEqual((report["boundary_warnings"], report["obstacle_stalls"]), (4, 3))
+        self.assertTrue(any("Kisten" in issue for issue in report["issues"]))
+        self.assertEqual(report["defeat_cause"],
+                         {"attack": "Melee", "enemy": "Longtooth Runner"})
+        store = BotMemory(self.path)
+        store.record_run(log_path)
+        store.record_run(log_path)
+        self.assertTrue((run / "summary.json").exists())
+        self.assertEqual(len(BotMemory(self.path).data["runs"]), 1)
+        navigation = NavigationMemory()
+        BotMemory(self.path).bind("Feralas", self.terrain, navigation, 300)
+        self.assertEqual((navigation.boundary_radius, navigation.obstacle_radius), (40, 22))
+
+    def test_defeat_cause_reads_only_result_panel(self):
+        lines = (TextLine("KILLED BY", .35, .28, 1),
+                 TextLine("Melee", .35, .30, 1),
+                 TextLine("14", .71, .30, 1),
+                 TextLine("Longtooth Runner", .38, .33, 1),
+                 TextLine("11 overkill", .70, .32, 1))
+        self.assertEqual(defeat_cause(lines), ("Melee", "Longtooth Runner"))
+        self.assertIsNone(defeat_cause(lines[1:]))
+
+    def test_existing_screenshot_cause_survives_backfill_without_a_log_event(self):
+        run = self.root / "runs" / "20261226-183533"
+        run.mkdir(parents=True)
+        log_path = run / "events.jsonl"
+        log_path.write_text('{"kind":"end","outcome":"defeat"}\n', encoding="utf-8")
+        store = BotMemory(self.path)
+        store.record_run(log_path, ("Melee", "Longtooth Runner"))
+        report = BotMemory(self.path).record_run(log_path)
+        self.assertEqual(report["defeat_cause"]["enemy"], "Longtooth Runner")
+
+
+if __name__ == "__main__":
+    unittest.main()
