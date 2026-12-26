@@ -23,8 +23,10 @@ class Movement:
         self.boundary_phase = 0
         self.boundary_attempts = 0
         self.boundary_turn = "D"
-        self.boundary_turn_seconds = .62
         self.boundary_escape_steps = 0
+        self.boundary_target: tuple[float, float] | None = None
+        self.boundary_turn_steps = 0
+        self.boundary_safety_until = float("-inf")
         self.obstacle_pending = False
         self.obstacle_forced_turn: str | None = None
         self.obstacle_phase = 0
@@ -138,7 +140,8 @@ class Movement:
              focus_enemy: bool = False, boss_due: bool = False,
              boss_visible: bool = False, orange: OrangeHazard = OrangeHazard(),
              health: float | None = None, obstacle_stall: bool = False,
-             water_stall: bool = False, blocked_turn: str | None = None) -> str:
+             water_stall: bool = False, blocked_turn: str | None = None,
+             heading: tuple[float, float] | None = None) -> str:
         now = time.monotonic()
         # A retreat decision must survive repeated ground warnings. Those
         # warnings can otherwise keep returning before the health branch runs.
@@ -181,6 +184,7 @@ class Movement:
         if building.inside:
             self.boundary_pending = False
             self.boundary_phase = 0
+            self.boundary_safety_until = float("-inf")
             self.orange_phase = None
             if self.river.active:
                 self.river = RiverEscape()
@@ -198,6 +202,7 @@ class Movement:
         if water.surrounded or self.river.active:
             self.boundary_pending = False
             self.boundary_phase = 0
+            self.boundary_safety_until = float("-inf")
             self.orange_phase = None
             self.shore_direction = None
             self.shore_turn_needed = False
@@ -212,6 +217,7 @@ class Movement:
         if turn_away and not water.risk:
             self.boundary_pending = False
             self.boundary_phase = 0
+            self.boundary_safety_until = float("-inf")
             self.orange_phase = None
             self.shore_direction = None
             self.shore_turn_needed = False
@@ -232,6 +238,7 @@ class Movement:
         if water.risk:
             self.boundary_pending = False
             self.boundary_phase = 0
+            self.boundary_safety_until = float("-inf")
             self.orange_phase = None
             now = time.monotonic()
             self.cache_best_distance = float("inf")
@@ -258,6 +265,7 @@ class Movement:
         if inland is not None:
             self.boundary_pending = False
             self.boundary_phase = 0
+            self.boundary_safety_until = float("-inf")
             self.orange_phase = None
             self.roam_phase_since = time.monotonic()
             self.cache_best_distance = float("inf")
@@ -330,30 +338,44 @@ class Movement:
                     return self._moving_pulse(keyboard, None, .4, "orange_clear")
                 self.orange_phase = None
         if self.boundary_pending and self.boundary_phase in (0, 4):
-            corner = self.boundary_phase == 4
             self.boundary_pending = False
             self.boundary_attempts += 1
-            if corner:
-                # Keep rotating around the corner. Reversing the turn here
-                # points back at the first wall and creates a two-wall loop.
-                self.boundary_turn_seconds = .32
-            else:
-                self.boundary_turn = (blocked_turn if blocked_turn in ("A", "D") else
-                                      "D" if self.boundary_attempts % 2 else "A")
-                self.boundary_turn_seconds = .62
-            self.boundary_escape_steps = 6
+            self.boundary_turn = (blocked_turn if blocked_turn in ("A", "D") else
+                                  "D" if self.boundary_attempts % 2 else "A")
+            self.boundary_target = (-heading[0], -heading[1]) if heading is not None else None
+            self.boundary_turn_steps = 0
+            self.boundary_escape_steps = 12
             self.boundary_phase = 1
-            self.avoid_cache_until = max(self.avoid_cache_until, now + 20)
+            self.boundary_safety_until = max(self.boundary_safety_until, now + 25)
+            self.avoid_cache_until = max(self.avoid_cache_until, now + 25)
             self.cache_best_distance = float("inf")
             self.roam_phase = 1
             self.roam_phase_since = now
         if self.boundary_phase == 1:
             self.boundary_phase = 2
-            return self._pulse(keyboard, "S", .55, "boundary_backtrack")
+            return self._pulse(keyboard, "S", .8, "boundary_backtrack")
         if self.boundary_phase == 2:
+            if self.boundary_target is None and heading is not None and self.boundary_turn_steps == 0:
+                self.boundary_target = (-heading[0], -heading[1])
+            if heading is not None and self.boundary_target is not None:
+                hx, hy = heading
+                tx, ty = self.boundary_target
+                forward = hx * tx + hy * ty
+                right = -tx * hy + ty * hx
+                angle = math.atan2(right, forward)
+                if abs(angle) > math.radians(20) and self.boundary_turn_steps < 5:
+                    turn = (self.boundary_turn if abs(right) < .05 else
+                            "D" if right > 0 else "A")
+                    self.boundary_turn_steps += 1
+                    return self._pulse(keyboard, turn,
+                                       min(.55, max(.18, abs(angle) / math.radians(120))),
+                                       "boundary_turn")
+            elif self.boundary_turn_steps < 3:
+                # The arrow can disappear behind an effect or at low window
+                # resolution. Use short turns rather than one blind long hold.
+                self.boundary_turn_steps += 1
+                return self._pulse(keyboard, self.boundary_turn, .45, "boundary_turn")
             self.boundary_phase = 3
-            return self._pulse(keyboard, self.boundary_turn, self.boundary_turn_seconds,
-                               "boundary_turn")
         if self.boundary_phase == 3:
             self.boundary_phase = 4
             self.walked_forward = True
@@ -425,6 +447,11 @@ class Movement:
                 return self._moving_pulse(keyboard, None, .45, "obstacle_probe")
             self.obstacle_phase = 0
             self.roam_phase_since = now
+        if now < self.boundary_safety_until:
+            # Keep going inland after the short edge maneuver. A nearby cache
+            # or elite must not pull the player straight back to the border.
+            self.walked_forward = True
+            return self._moving_pulse(keyboard, None, .55, "boundary_safety")
         if self.retreating:
             # Keep moving away from a close fight while passive healing has
             # time to work. Terrain and ground warnings above still take priority.

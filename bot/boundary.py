@@ -8,9 +8,14 @@ from bot.vision import TextLine
 
 
 def boundary_warning_count(lines: tuple[TextLine, ...]) -> int:
-    """Count visible edge warnings, including small OCR errors in 'cannot'."""
-    return sum("leave" in line.text.casefold() and "battlefield" in line.text.casefold()
-               and line.x < .35 and line.y > .7 for line in lines)
+    """Count edge warnings even when small chat text is cut off by OCR."""
+    def warning(text: str) -> bool:
+        value = text.casefold()
+        return ("leave" in value and "bat" in value and
+                ("cannot" in value or "cannat" in value or "carnot" in value
+                 or "canot" in value or "can't" in value))
+
+    return sum(line.x < .35 and line.y > .7 and warning(line.text) for line in lines)
 
 
 @dataclass

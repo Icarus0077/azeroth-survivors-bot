@@ -337,7 +337,8 @@ def main() -> None:
                                                 health=last_health,
                                                 obstacle_stall=obstacle_stall,
                                                 water_stall=water_stall,
-                                                blocked_turn=blocked_turn)
+                                                blocked_turn=blocked_turn,
+                                                heading=heading)
                 last_movement_result = movement_result
                 if movement_result == "stop":
                     outcome = "stopped_f8"

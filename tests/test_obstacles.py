@@ -212,8 +212,8 @@ class RecoveryMovementTests(unittest.TestCase):
     def test_wall_during_boundary_escape_switches_to_obstacle_detour(self):
         with patch.object(self.movement, "_wait", return_value=None):
             self.movement.step(self.keyboard, True, self.dry, None)
-            self.movement.step(self.keyboard, False, self.dry, None)
-            self.movement.step(self.keyboard, False, self.dry, None)
+            for _ in range(4):
+                self.movement.step(self.keyboard, False, self.dry, None)
             self.assertEqual(self.movement.boundary_phase, 4)
             self.assertEqual(self.movement.step(self.keyboard, False, self.dry, None,
                                                 obstacle_stall=True), "obstacle_backtrack")

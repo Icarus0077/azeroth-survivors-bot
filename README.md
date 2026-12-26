@@ -74,7 +74,7 @@ Staat de Shaman al in het water, dan onderbreekt de bot het zoeken naar kisten. 
 
 ### Zonegrenzen
 
-In alle zones reageert de bot op een nieuwe melding `You cannot leave the battlefield`, ook als OCR een paar letters verkeerd leest. Hij loopt terug, draait en loopt meerdere korte stappen weg van de grens voordat hij weer een kist of baas volgt. Een vastgelopen stap zonder nieuwe grensmelding behandelt hij nu als een boom of muur en neemt hij een andere omweg. Oude chatmeldingen blijven langer uitgesloten, ook wanneer OCR ze een paar beelden mist. Zo moet hij minder vaak dezelfde grensroute herhalen bij de stenen muren van Feralas. De nieuwe route moet nog in een run worden bevestigd.
+In alle zones reageert de bot op `You cannot leave the battlefield`, ook wanneer de kleine chattekst afgekapt is. Hij loopt terug en gebruikt de minimappijl om in korte draaistappen ongeveer de tegenovergestelde richting te vinden. Als de pijl onleesbaar is, draait hij in drie korte stappen. Daarna loopt hij twaalf gecontroleerde stappen landinwaarts en blijft hij nog even weg van kisten en elites bij de grens. Een vastgelopen stap zonder nieuwe grensmelding behandelt hij als een boom of muur en neemt hij een andere omweg. Water, gebouwen en aanvalsvlakken blijven voorrang houden. De route is op de opgeslagen Feralas-beelden en met tests gecontroleerd; een nieuwe run moet het gedrag in het spel bevestigen.
 
 ### Rode en oranje aanvallen
 
@@ -83,6 +83,8 @@ Dezelfde beeldherkenning controleert bij elke baas rode en oranje aanvalsvlakken
 De herkenning is afgestemd op het zichtbare spelvenster in Arathi Basin. Een andere schermindeling, gevechtseffecten, andere gevels of een uitgang zonder zichtbaar gras kunnen de herkenning verstoren. Met `.venv\Scripts\python.exe -m unittest discover -s tests` kun je de tests uitvoeren zonder het spel te bedienen.
 
 ### Teststatus
+
+De Feralas-run van 26 december 2026 eindigde om 03:29 na herhaalde grensmeldingen. Op een opgeslagen beeld las de oude tekstherkenning `u cannat leave the bat` en miste daarmee de waarschuwing. De nieuwe herkenning telt deze afgekorte melding wel. De bot draaide eerder slechts eenmaal kort terug en werd daarna opnieuw naar de rand gestuurd. De langere terugroute en tijdelijke blokkade van kist- en elite-zoekgedrag moeten nog live worden getest.
 
 De twee Feralas-runs van 24 december 2026 eindigden in een nederlaag. In de tweede koos de bot Healing Wave bij 14 van 15 aanbiedingen, maar op het eindscherm stonden nul geopende caches ondanks 933 Gold en een cacheprijs van 20. De beelden tonen dat hij herhaaldelijk bij een stenen muur terechtkwam. De log bevat 16 grensherstelpogingen en meerdere keren `cache_stuck` direct na een level-up. De wijzigingen hierboven zijn tegen deze gebeurtenissen en met unit-tests gecontroleerd; een nieuwe speelrun is nodig om te zien of hij nu langer overleeft en kisten opent. Een run zonder nederlaag kan de bot nog niet aantonen.
 
