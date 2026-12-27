@@ -181,7 +181,9 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
             timer = record.get("timer")
             if isinstance(timer, str) and len(timer) == 5 and timer[2] == ":":
                 try:
-                    game_seconds = max(game_seconds, int(timer[:2]) * 60 + int(timer[3:]))
+                    minute, second = int(timer[:2]), int(timer[3:])
+                    if minute >= 0 and 0 <= second < 60:
+                        game_seconds = max(game_seconds, minute * 60 + second)
                 except ValueError:
                     pass
     boundary_warnings = counts.get("boundary_warning", 0)

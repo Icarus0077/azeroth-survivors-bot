@@ -68,26 +68,39 @@ class AddonTests(unittest.TestCase):
         self.lua.execute(MOCK)
         self.lua.execute((Path(__file__).parents[1] / "addon/ZoneGuide/ZoneGuide.lua").read_text())
 
-    def tick(self, change="", size=(1440, 900)):
+    def tick(self, change="", size=(1440, 900), scale=1):
         self.lua.execute("now = now + .2\n" + change + "\nstep()")
         if self.lua.globals().hidden:
             return None
         # Render the actual texture coordinates into a compressed Brave frame.
         w, h = size
-        canvas = Image.new("L", (w, round(h/40)), 127)
+        canvas = Image.new("L", (w, round(h/30)), 127)
         draw = ImageDraw.Draw(canvas)
         for cell in self.lua.globals().cells.values():
-            draw.rectangle((round(cell.x*w/1440), round(cell.y*h/900),
-                            round((cell.x+cell.w)*w/1440)-1, round((cell.y+cell.h)*h/900)-1),
+            draw.rectangle((round(scale*cell.x*w/1440), round(scale*cell.y*h/900),
+                            round(scale*(cell.x+cell.w)*w/1440)-1, round(scale*(cell.y+cell.h)*h/900)-1),
                            fill=255*cell.bit)
         jpg = io.BytesIO()
         canvas.save(jpg, format="JPEG", quality=85)
         frame = Image.new("RGB", (1727, 1371))
         frame.paste(Image.open(jpg).resize((1727, round(canvas.height*1271/h)),
                                           Image.Resampling.BILINEAR), (0, 100))
+        self.frame = frame
         result = decode(frame)
         self.assertIsNotNone(result)
         return result
+
+    def test_scaled_brave_hud_and_default_hud_decode_the_same_state(self):
+        for scale in (.9, .8, 1, 1.15, .925):
+            with self.subTest(scale=scale):
+                result = self.tick(size=(1366, 1018), scale=scale)
+                self.assertEqual((result.zone, result.cache_id, result.cache),
+                                 ("Feralas", 7, (18.25, -9.25)))
+
+    def test_scaled_but_corrupt_packet_is_rejected(self):
+        self.tick(size=(1366, 1018), scale=.9)
+        ImageDraw.Draw(self.frame).rectangle((324, 100, 670, 106), fill="black")
+        self.assertIsNone(decode(self.frame))
 
     def test_all_zones_jpeg_and_coordinates(self):
         for i,key in enumerate(("elwynn","duskwood","wsg","ungoro","ab","feralas","arena",

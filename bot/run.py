@@ -27,7 +27,7 @@ from bot.movement import Movement
 from bot.obstacles import NavigationMemory, ObstacleTracker, WaterStallTracker
 from bot.terrain import detect_water
 from bot.vision import (Vision, canonical_spell, choose_card, choose_treasure,
-                        hud_health_fraction, preferred_jewelry)
+                        hud_health_fraction, movement_in_chat, preferred_jewelry)
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
                         find_game_window, game_is_foreground, restore_from_assistant_window)
 from bot.zoneguide import Guide, decode
@@ -91,6 +91,7 @@ def main() -> None:
     last_guide_status = None
     last_position = None
     escape_until = float("-inf")
+    chat_cancelled = False
     outcome = "timeout"
     log("start", hwnd="background_brave" if isinstance(hwnd, CdpSession) else hwnd,
         directory=str(run_dir.resolve()))
@@ -176,9 +177,7 @@ def main() -> None:
                                  or building.inside or building.turn_away)):
                     fast_dodge_armed = False
                     quick_now = time.monotonic()
-                    guard = navigation.avoid(heading, quick_now)
-                    if sample and heading:
-                        guard = guide.guard(sample, heading, quick_now, False) or guard
+                    guard = guide.guard(sample, heading, navigation, quick_now)
                     quick_result = movement.step(keyboard, False, water, None, building,
                                                  orange=orange, health=last_health, heading=heading,
                                                  avoidance=guard, guided=bool(sample),
@@ -198,6 +197,19 @@ def main() -> None:
                     continue
                 fast_dodge_armed = True
                 observation = vision.observe(image)
+                if observation.state == "playing" and movement_in_chat(observation.lines):
+                    keyboard.release_all()
+                    if not chat_cancelled:
+                        keyboard.tap(VK["ESCAPE"])
+                        log("chat_cancelled", timer=observation.timer)
+                        chat_cancelled = True
+                    fast_dodge_armed = False
+                    previous_terrain = last_position = None
+                    movement.walked_forward = False
+                    obstacle_tracker.stalled_frames = 0
+                    time.sleep(.15)
+                    continue
+                chat_cancelled = False
                 if observation.state != "playing":
                     last_position = None
                     previous_terrain = None
@@ -439,11 +451,11 @@ def main() -> None:
                 if water_stall:
                     log("bank_stall", timer=observation.timer, zone=boss_route.zone,
                         displacement=round(displacement, 1))
-                avoidance = navigation.avoid(heading, now)
+                avoidance = guide.guard(sample, heading, navigation, now)
                 course = None
+                roam_turn = None
                 if sample and heading:
-                    avoidance = guide.guard(sample, heading, now,
-                                            not escape and bool(cache or sample.target)) or avoidance
+                    roam_turn = guide.roam_turn(sample, heading)
                     course = guide.course(sample, heading, now,
                                           movement.retreating or (last_health is not None and last_health < .72),
                                           escape=escape)
@@ -453,7 +465,7 @@ def main() -> None:
                     # but must never trigger the cache wallet/collection path.
                     lair = find_lair(image)
                 blocked_turn = (navigation.turn_away(heading, now)
-                                if avoidance is None else None)
+                                if avoidance is None and not sample else None)
                 # The Gold >= cache rule is identical in every zone. Terrain,
                 # danger and boss branches still decide when pursuit is safe.
                 was_inside = movement.inside
@@ -462,6 +474,7 @@ def main() -> None:
                                                 boss_due=boss_due or searching,
                                                 boss_visible=boss_visible and not searching,
                                                 course=course, lair=lair, guided=bool(sample), escape=escape,
+                                                roam_turn=roam_turn,
                                                 rear_blocked=guide.rear_blocked(sample, heading, navigation, now),
                                                 orange=orange,
                                                 health=last_health,
@@ -543,7 +556,7 @@ def main() -> None:
                         gold=cache_budget.gold, cost=cache_budget.cost)
                 if movement_result in ("cache_stuck", "cache_detour") and cache is not None:
                     if movement_result == "cache_stuck" and sample:
-                        guide.blocked_chest(sample, now)
+                        guide.blocked_chest(sample, now, cache, heading)
                     log(movement_result, distance=round(cache.distance, 1),
                         forward=round(cache.forward, 1), right=round(cache.right, 1),
                         gold=cache_budget.gold, cost=cache_budget.cost)

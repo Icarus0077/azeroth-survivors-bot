@@ -77,7 +77,8 @@ class NavigationMemory:
         self.blocked = self.blocked[-64:]
         return True
 
-    def avoid(self, heading: tuple[float, float] | None, now: float) -> Avoidance | None:
+    def avoid(self, heading: tuple[float, float] | None, now: float, *,
+              nearby_edges_only: bool = False) -> Avoidance | None:
         """Turn away before walking into a recently found edge or solid hill."""
         if heading is None or self.missed_translations:
             return None
@@ -86,12 +87,18 @@ class NavigationMemory:
         for item in reversed(self.blocked):
             dx, dy = self.x - item.x, self.y - item.y
             distance = math.hypot(dx, dy)
+            # With live world coordinates, use old minimap hits only as a
+            # local warning near an actual edge. A long projected line or a
+            # cluster of old stalls can otherwise wall off the spawn itself.
+            if nearby_edges_only and (not item.boundary or distance > 20):
+                continue
             if item.boundary:
                 # The game edge continues sideways beyond the exact point of
                 # contact. Treat a confirmed hit as a local border segment.
                 inland = -(dx * item.forward[0] + dy * item.forward[1])
                 lateral = abs(dx * item.forward[1] - dy * item.forward[0])
-                if (not -5 <= inland < item.radius or lateral > 80
+                margin = min(12, item.radius) if nearby_edges_only else item.radius
+                if (not -5 <= inland < margin or lateral > 80
                         or heading[0] * item.forward[0]
                         + heading[1] * item.forward[1] < .25):
                     continue

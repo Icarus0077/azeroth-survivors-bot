@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 import math
 
 import numpy as np
@@ -38,16 +39,35 @@ class Reading:
     tick: int
 
 
+@lru_cache(maxsize=4)
+def _grids(width: int, height: int) -> tuple[np.ndarray, np.ndarray]:
+    # UIParent is scaled separately from the Brave viewport. In particular
+    # the 90% HUD starts at x=324 instead of x=360 in a 1727px screenshot.
+    scales = np.arange(500, 1501, dtype=float)[:, None] / 1000
+    xs = (scales * (np.arange(64) + 60.5) * width / 288).astype(int)
+    ys = (scales * (np.arange(4) + .5) * height / 192).astype(int)
+    return xs, ys
+
+
 def decode(image: Image.Image) -> Reading | None:
-    """Sample cell centres, including the browser chrome added by CdpSession."""
+    """Find the sync word at the game's UI scale and verify the full packet."""
     w, h = image.size
     top = round(100 * h / 1371)
-    step_x, step_y = w / 288, (h - top) / 192
-    if min(step_x, step_y) < 2:
+    if w < 576 or h-top < 384:
         return None
-    xs = ((np.arange(64) + 60.5) * step_x).astype(int)
-    ys = ((np.arange(4) + .5) * step_y).astype(int)
-    crop = np.asarray(image.crop((0, top, xs[-1]+1, top+ys[-1]+1)).convert("L"))
+    xs, ys = _grids(w, h-top)
+    crop = np.asarray(image.crop((0, top, xs[-1,-1]+1, top+ys[-1,-1]+1)).convert("L"))
+    # Only the first 16 bits are needed to narrow the scale candidates.
+    header = np.packbits(crop[ys[:, :1], xs[:, :16]] > 127, axis=1)
+    matches = np.flatnonzero((header[:, 0] == 165) & (header[:, 1] == 196))
+    for i in sorted(matches, key=lambda n: abs(n - matches[len(matches)//2])):
+        reading = _packet(crop, xs[i], ys[i])
+        if reading is not None:
+            return reading
+    return None
+
+
+def _packet(crop: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> Reading | None:
     samples = crop[np.ix_(ys, xs)]
     if np.any((samples > 90) & (samples < 165)):
         return None
@@ -101,9 +121,12 @@ class Guide:
     # Unlike persistent minimap marks these are in metres from this run's spawn.
     terrain: NavigationMemory = field(default_factory=lambda: NavigationMemory(
         boundary_radius=15, obstacle_radius=6))
-    bypass_id: int | None = None
+    bypass_position: Point | None = None
     bypass_until: float = 0
     orbit: int = 1
+    _totem_offset: int = 0
+    _kill_offset: int = 0
+    _serial_offset: int = 0
 
     @classmethod
     def from_memory(cls, data: dict) -> Guide:
@@ -122,6 +145,21 @@ class Guide:
             self.changed_at = now
         elif now - self.changed_at > 1.5:
             return None
+        # A single bot process covers one run. The game's HUD can restart
+        # its local counters and coordinate origin partway through that run.
+        if self.last and (sample.kills + self._kill_offset < self.last.kills
+                          or sample.serial + self._serial_offset < self.last.serial
+                          or (not sample.serial and sample.totems + self._totem_offset < self.last.totems)):
+            # On the first packet of a restarted HUD the active group is
+            # included again. Use it as the new baseline, not as fresh casts.
+            self._totem_offset = self.last.totems - sample.totems
+            self._kill_offset = self.last.kills
+            self._serial_offset = self.last.serial
+            self.terrain.reset()
+            self.bypass_position = None
+        total = max(self.last.totems if self.last else 0, sample.totems+self._totem_offset)
+        sample = replace(sample, totems=total,
+                         kills=sample.kills+self._kill_offset, serial=sample.serial+self._serial_offset)
         self.last = sample
         self.terrain.x, self.terrain.y = sample.position
         return sample
@@ -137,26 +175,45 @@ class Guide:
               budget: CacheBudget, health: float | None) -> CacheBearing | None:
         if sample.kind or not budget.affordable(now) or (health is not None and health < .72):
             return None
-        caches = [sample.cache, sample.alternate]
-        if sample.cache_id == self.bypass_id and now < self.bypass_until:
-            caches = caches[1:]
-        for vec in caches:
-            if vec is not None and not self.terrain.avoid(unit(vec), now):
+        for vec in (sample.cache, sample.alternate):
+            if vec is None:
+                continue
+            # The live game uses IDs larger than the HUD's 16-bit field.
+            # The same cache can also change rank from nearest to second.
+            position = (sample.position[0] + vec[0], sample.position[1] + vec[1])
+            if (self.bypass_position and now < self.bypass_until
+                    and math.dist(self.bypass_position, position) < 1.5):
+                continue
+            if not self.terrain.avoid(unit(vec), now):
                 return relative(vec, heading)
         return None
 
-    def blocked_chest(self, sample: Reading, now: float) -> None:
-        self.bypass_id, self.bypass_until = sample.cache_id, now + 20
+    def blocked_chest(self, sample: Reading, now: float, bearing: CacheBearing | None = None,
+                      heading: Point | None = None) -> None:
+        vector = sample.cache
+        if bearing is not None and heading:
+            x, y = heading
+            vector = (x*bearing.forward - y*bearing.right, y*bearing.forward + x*bearing.right)
+        if vector is not None:
+            self.bypass_position = (sample.position[0] + vector[0], sample.position[1] + vector[1])
+            self.bypass_until = now + 20
 
-    def guard(self, sample: Reading, heading: Point, now: float, pursuing: bool) -> Avoidance | None:
-        danger = self.terrain.avoid(heading, now)
-        if danger:
-            return danger
-        # Keep exploratory loops local. Actual objectives can lie farther
-        # away, but never override a known boundary or obstacle.
+    def guard(self, sample: Reading | None, heading: Point | None,
+              navigation: NavigationMemory, now: float) -> Avoidance | None:
+        if sample:
+            danger = self.terrain.avoid(heading, now)
+            if danger:
+                return danger
+        return navigation.avoid(heading, now, nearby_edges_only=bool(sample))
+
+    @staticmethod
+    def roam_turn(sample: Reading, heading: Point) -> str | None:
+        # This is a preference while wandering, not a collision. A short
+        # walking turn must never start a multi-step boundary recovery.
         x, y = sample.position
-        if not pursuing and math.hypot(x, y) > 36 and relative((x, y), heading).forward >= 0:
-            return Avoidance(unit((-x, -y)), True, "D")
+        home = relative((-x, -y), heading)
+        if home.distance > 36 and home.forward <= 0:
+            return "A" if home.right < 0 else "D"
         return None
 
     def rear_blocked(self, sample: Reading | None, heading: Point | None,
@@ -164,8 +221,7 @@ class Guide:
         if heading is None:
             return False
         rear = -heading[0], -heading[1]
-        return bool(navigation.avoid(rear, now) or
-                    (sample and self.terrain.avoid(rear, now)))
+        return self.guard(sample, rear, navigation, now) is not None
 
     def course(self, sample: Reading, heading: Point, now: float,
                retreating: bool = False, escape: bool = False) -> CacheBearing | None:

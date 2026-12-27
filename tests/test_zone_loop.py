@@ -16,11 +16,22 @@ from bot.buildings import BuildingEstimate
 from bot.hazards import OrangeHazard
 from bot.movement import Movement
 from bot.terrain import WaterEstimate
-from bot.vision import Observation, TextLine
+from bot.vision import Observation, TextLine, movement_in_chat, survived_timer
 from bot.zoneguide import Reading
 
 
 class SoloRunTests(unittest.TestCase):
+    def test_chat_detection_only_for_movement_in_the_say_input(self):
+        self.assertTrue(movement_in_chat((TextLine("Say: wswaw", .07, .93, 1),)))
+        self.assertFalse(movement_in_chat((TextLine("Say: Hello", .07, .93, 1),)))
+        self.assertFalse(movement_in_chat((TextLine("Say: wswaw", .12, .85, 1),)))
+
+    def test_defeat_reads_result_clock_even_if_hud_has_disappeared(self):
+        survived = TextLine("Survived", .479, .636, 1)
+        self.assertEqual(survived_timer((survived, TextLine("06:27", .548, .636, 1))), "06:27")
+        self.assertIsNone(survived_timer((survived, TextLine("60:90", .548, .636, 1))))
+        self.assertIsNone(survived_timer((survived, TextLine("01:00", .548, .12, 1))))
+
     def test_enter_to_armory_per_zone(self):
         for zone in ZONE_BOSSES:
             with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
@@ -31,8 +42,9 @@ class SoloRunTests(unittest.TestCase):
                        None, None, None, 4, None, 0)
         elite = replace(base, kind="elite", target=(3, 0), serial=1)
         playing = Observation("playing", (), (), 1, "00:02", False, gold=20, cache_cost=20)
-        samples = [base, base, elite, None, replace(elite, target=(12, 0))]
-        observations = [replace(playing, state="ready"), replace(playing, gold=19),
+        samples = [base, base, base, base, elite, None, replace(elite, target=(12, 0))]
+        chat = replace(playing, lines=(TextLine("Say: wswaw", .07, .93, 1),))
+        observations = [replace(playing, state="ready"), chat, chat, replace(playing, gold=19),
                         playing, playing, playing]
         for i in range(1, 6):
             samples.append(replace(base, kind="boss" if i < 5 else "finalBoss", target=(12, 0),
@@ -70,6 +82,9 @@ class SoloRunTests(unittest.TestCase):
                 equip_after_run=equipment))
             run.main()
         equipment.assert_called_once()
+        taps = [call.args[0] for call in keyboard.__enter__.return_value.tap.call_args_list]
+        self.assertEqual(taps.count(run.VK["ESCAPE"]), 1)
+        self.assertNotIn(run.VK["ENTER"], taps)
         path = next(root.glob("runs/*/summary.json"))
         report = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(report["zone"], zone)

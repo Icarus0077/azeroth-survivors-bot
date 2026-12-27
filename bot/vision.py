@@ -96,6 +96,23 @@ def priority_foe_name(lines: tuple[TextLine, ...]) -> str | None:
     return max(candidates, key=lambda line: line.confidence).text.strip() if candidates else None
 
 
+def movement_in_chat(lines: tuple[TextLine, ...]) -> bool:
+    """Only cancel an open Say input containing the bot's movement keys."""
+    return any(line.x < .42 and .89 < line.y < .96
+               and re.fullmatch(r"say\s*:\s*[wasd]{2,}", line.text.strip(), re.IGNORECASE)
+               for line in lines)
+
+
+def survived_timer(lines: tuple[TextLine, ...]) -> str | None:
+    """Use the result's Survived row when the HUD clock has disappeared."""
+    for label in lines:
+        if label.text.strip().casefold() == "survived" and .35 < label.x < .52:
+            return next((line.text.strip() for line in lines
+                         if .52 < line.x < .65 and abs(line.y-label.y) < .012
+                         and re.fullmatch(r"[0-9]{2}:[0-5][0-9]", line.text.strip())), None)
+    return None
+
+
 def hud_cache_budget(lines: tuple[TextLine, ...]) -> tuple[int | None, int | None]:
     """Read wallet Gold and the price beside Cache from the upper-right HUD."""
     hud = " ".join(line.text for line in lines if .65 < line.x < .9 and .07 < line.y < .14)
@@ -150,7 +167,8 @@ class Vision:
             state = "main_menu"
         elif "LEVEL UP" in headline:
             state = "level_up"
-        elif ((re.search(r"\bTREASURE\b", headline) and "CHOOSE A" in joined)
+        elif ((re.search(r"\bTREASURE\b", headline)
+               and ("CHOOSE A" in joined or "BATTLEGROUND CACHE" in headline))
               or ("HOARD" in headline and "GUARDIAN SLAIN" in joined)):
             state = "treasure"
         elif re.search(r"\bVICTORY\b|\bZONE CLEARED\b|\bYOU WIN\b|\bRUN COMPLETE\b", headline):
@@ -169,6 +187,8 @@ class Vision:
         cards = self._cards(lines) if state in ("level_up", "treasure") else ()
         active = boss_bar_visible(image) if state == "playing" else False
         lines_tuple = tuple(lines)
+        if state in ("defeat", "victory"):
+            timer = survived_timer(lines_tuple) or timer
         health = hud_health_fraction(image) if state == "playing" else None
         gold, cache_cost = hud_cache_budget(lines_tuple) if state in ("playing", "ready") else (None, None)
         return Observation(state, lines_tuple, cards, health,

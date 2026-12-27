@@ -164,7 +164,8 @@ class Movement:
              heading: tuple[float, float] | None = None,
              avoidance: Avoidance | None = None, course: CacheBearing | None = None,
              rear_blocked: bool = False, guided: bool = False,
-             lair: CacheBearing | None = None, escape: bool = False) -> str:
+             lair: CacheBearing | None = None, escape: bool = False,
+             roam_turn: str | None = None) -> str:
         now = time.monotonic()
         # A retreat decision must survive repeated ground warnings. Those
         # warnings can otherwise keep returning before the health branch runs.
@@ -623,6 +624,10 @@ class Movement:
             if key == "W" and cache.distance >= 25:
                 return self._moving_pulse(keyboard, None, seconds, "cache_seek")
             return self._pulse(keyboard, key, seconds, "cache_seek")
+        if roam_turn:
+            self.walked_forward = True
+            self.roam_phase_since = now
+            return self._moving_pulse(keyboard, roam_turn, .32, "roam_inward")
         if course:
             return self._steer(keyboard, course, "totem_spacing", False)
         if lair and lair.distance > 18 and now > self.avoid_cache_until:

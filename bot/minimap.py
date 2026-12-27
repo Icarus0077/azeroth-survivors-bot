@@ -86,8 +86,20 @@ def _heading(rgb: np.ndarray, sx: float, sy: float) -> tuple[float, float] | Non
         return None
     component = max(candidates, key=lambda i: stats[i, cv2.CC_STAT_AREA])
     ys, xs = np.where(labels == component)
-    px = (xs + ax0) / sx - 1599
-    py = (ys + ay0) / sy - 232
+    # The dark blue hub rotates with the arrow. A fixed pivot can turn
+    # a slightly north-east bearing into north-west on the 90% HUD.
+    r, g, b = arrow[:, :, :3].transpose(2, 0, 1)
+    dark = ((r < 75) & (g < 75) & (b > r + 12) & (b > g + 8)).astype(np.uint8)
+    _, _, blobs, centers = cv2.connectedComponentsWithStats(dark)
+    hubs = [(x/sx, y/sy) for (_, _, w, h, area), (x, y) in zip(blobs[1:], centers[1:])
+            if 18 <= area/(sx*sy) <= 68 and 4 <= w/sx <= 11 and 4 <= h/sy <= 11
+            and math.hypot(x/sx-24, y/sy-25) < 10
+            and 4 <= math.hypot((xs.mean()-x)/sx, (ys.mean()-y)/sy) <= 12]
+    if len(hubs) == 1:
+        px, py = xs/sx - hubs[0][0], ys/sy - hubs[0][1]
+    else:
+        px = (xs + ax0) / sx - 1599
+        py = (ys + ay0) / sy - 232
     furthest = np.argsort(px * px + py * py)[-5:]
     heading_x, heading_y = float(np.mean(px[furthest])), float(np.mean(py[furthest]))
     heading_length = math.hypot(heading_x, heading_y)

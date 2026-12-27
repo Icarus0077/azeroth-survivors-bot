@@ -54,7 +54,7 @@ Bij level-ups leert de bot eerst de ontbrekende voorkeursspreuken. Tot die vier 
 
 ZoneGuide leest de [uitbreidingsgegevens van het spel](https://github.com/HejAsh/azeroth-survivors-addon-skill/blob/main/addon_docs.md) en toont boven in beeld een kleine zwart-witte strook. De bot leest die uit dezelfde screenshots als de rest van het spel. De uitbreiding bedient het spel niet en schrijft geen save. Het ZIP-bestand is ook afzonderlijk te maken met `.venv\Scripts\python.exe addon\build.py`.
 
-Controleer bij de eerste run in het botvenster of **ZoneGuide actief** verschijnt. Het logbestand bevat dan `zone_guide` met `active` op `true`. Bij een ontbrekende of onleesbare strook gebruikt de bot geen oude coördinaten. Zonder de uitbreiding werken de visuele besturing, level-ups, waarschuwingen en uitrustingscontrole. Gericht zoeken naar kisten en het meten van totems vereisen de uitbreiding. De rode vlag op de minimap wijst naar een bewaker.
+Controleer bij de eerste run in het botvenster of **ZoneGuide actief** verschijnt. Het logbestand bevat dan `zone_guide` met `active` op `true`. De bot zoekt de strook op de ingestelde interfaceschaal en controleert elke meting. Bij een ontbrekende of onleesbare strook gebruikt de bot geen oude coördinaten. Zonder de uitbreiding werken de visuele besturing, level-ups, waarschuwingen en uitrustingscontrole. Gericht zoeken naar kisten en het meten van totems vereisen de uitbreiding. De rode vlag op de minimap wijst naar een bewaker.
 
 Als er geen actief gevecht of gevaar is en `Gold ≥ cacheprijs`, kiest de bot uit de twee dichtstbijzijnde kisten een veilige route. Bij een blokkade probeert hij omwegen en kan hij tijdelijk uitwijken naar de tweede kist. Dichtbij stuurt hij met korte stappen. Het spel opent de kist bij contact. De bot kiest dan de upgrade en wacht op de nieuwe prijs. Hij hergebruikt de laatste Gold- en prijsmeting maximaal vijftien seconden. Onder 72% gezondheid neemt de bot afstand tot de gezondheid minstens 90% is. De log bevat onder andere `cache_budget`, `cache_seek`, `cache_stuck` en `cache_opened`.
 
@@ -102,7 +102,7 @@ De herkenning is afgestemd op het zichtbare spelvenster in Arathi Basin. Een and
 
 ### Teststatus
 
-De tests simuleren voor alle 13 zones de botlus vanaf het startscherm tot de aanroep van de uitrustingscontrole. De optionele tests met `lupa` voeren ook de Lua-code uit met nagebootste spelgegevens en gecomprimeerde schermafbeeldingen. De testresultaten bewijzen geen live overwinning. De interface en de uitlezing in jouw Brave-profiel moeten nog in een echte run worden bevestigd.
+De tests simuleren voor alle 13 zones de botlus vanaf het startscherm tot de aanroep van de uitrustingscontrole. De optionele tests met `lupa` voeren ook de Lua-code uit met nagebootste spelgegevens en gecomprimeerde schermafbeeldingen. In een live Feralas-run met 90% interfaceschaal werkte de uitlezing. De bot opende een kist en versloeg de eerste baas. De run eindigde na 06:27 in een nederlaag. De daaropvolgende verbeteringen aan navigatie, terugtrekken en totemtelling zijn offline getest.
 
 De Feralas-run van 26 december 2026 eindigde om 03:29 na herhaalde grensmeldingen. Op een opgeslagen beeld las de oude tekstherkenning `u cannat leave the bat` en miste daarmee de waarschuwing. De nieuwe herkenning telt deze afgekorte melding wel. De bot draaide eerder slechts eenmaal kort terug en werd daarna opnieuw naar de rand gestuurd. De langere terugroute en tijdelijke blokkade van kist- en elite-zoekgedrag moeten nog live worden getest.
 

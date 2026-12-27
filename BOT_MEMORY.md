@@ -20,6 +20,10 @@ De uitbreiding [ZoneGuide](addon/ZoneGuide/ZoneGuide.lua) hoort bij het aparte B
 
 De uitlezing gebruikt voor een gevecht het kenmerk van één specifieke vijand tot het spel diens dood meldt. Afstand nemen bij een aanval onderbreekt de achtervolging zonder van doel te wisselen. Ook zonder uitbreiding blijft de bot een met naam herkende elite zoeken wanneer de balk verdwijnt. Reageer op actieve waarschuwingen zoals `Get away` in het midden van het scherm. Oude chatregels mogen geen nieuwe vlucht veroorzaken.
 
+De live test in Feralas op 27 december bevestigde dat ZoneGuide bij 90% interfaceschaal uitleesbaar is. Zoek de balk op schaal en controleer de volledige meting. Bij een herstart van de balk kunnen actieve totems al in de eerste telling staan. Tel die groep geen tweede keer. Gebruik de positie om een vastgelopen kist te herkennen, want meerdere kisten gaven hetzelfde nummer 65535.
+
+Bij veel vastlopers controleer je ook het chatvak linksonder. In een eerdere run kwamen de bewegingstoetsen in `Say` terecht. De bot sluit dat vak met Escape zodra er alleen herhaalde bewegingstoetsen in staan. Bij betrouwbare ZoneGuide-posities gaan de actuele blokkades en dichtbij gelegen bekende randen voor. Ver van het startpunt zijn is op zichzelf geen grensmelding. Stuur alleen bij het vrij verkennen geleidelijk naar binnen. Bij lage gezondheid moet de bot kunnen vluchten.
+
 ## Diagnose bij een nieuwe melding
 
 1. Lees de nieuwste `summary.json` en `events.jsonl` onder `artifacts/runs/`. Bekijk relevante opgeslagen beelden bij grensmeldingen, vastlopers, gemiste kisten en nederlagen.

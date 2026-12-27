@@ -142,6 +142,12 @@ class BotMemoryTests(unittest.TestCase):
         self.assertEqual(defeat_cause(lines), ("Melee", "Longtooth Runner"))
         self.assertIsNone(defeat_cause(lines[1:]))
 
+    def test_bad_ocr_seconds_do_not_add_an_hour_to_run_length(self):
+        log_path = self.root / "events.jsonl"
+        log_path.write_text('{"kind":"frame","timer":"60:90"}\n'
+                            '{"kind":"frame","timer":"12:29"}\n', encoding="utf-8")
+        self.assertEqual(diagnose_run(log_path)["game_seconds"], 749)
+
     def test_existing_screenshot_cause_survives_backfill_without_a_log_event(self):
         run = self.root / "runs" / "20261226-183533"
         run.mkdir(parents=True)
