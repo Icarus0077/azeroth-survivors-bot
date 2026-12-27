@@ -112,6 +112,8 @@ class BotMemoryTests(unittest.TestCase):
             {"kind": "boss_route", "event": "zone", "zone": "Feralas"},
             *({"kind": "boundary_warning", "timer": "02:00"} for _ in range(4)),
             *({"kind": "obstacle_stall", "timer": "02:30"} for _ in range(3)),
+            {"kind": "obstacle_recovery", "action": "obstacle_jump"},
+            {"kind": "obstacle_recovery", "action": "obstacle_turn"},
             {"kind": "frame", "timer": "03:00", "gold": 100, "cache_cost": 45,
              "health": .4},
             {"kind": "defeat_cause", "attack": "Melee", "enemy": "Longtooth Runner"},
@@ -121,6 +123,7 @@ class BotMemoryTests(unittest.TestCase):
                             encoding="utf-8")
         report = diagnose_run(log_path)
         self.assertEqual((report["boundary_warnings"], report["obstacle_stalls"]), (4, 3))
+        self.assertEqual(report["obstacle_jump_attempts"], 1)
         self.assertTrue(any("Kisten" in issue for issue in report["issues"]))
         self.assertEqual(report["defeat_cause"],
                          {"attack": "Melee", "enemy": "Longtooth Runner"})

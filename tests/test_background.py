@@ -28,6 +28,19 @@ def session_stub() -> CdpSession:
 
 
 class BackgroundInputTests(unittest.TestCase):
+    def test_space_is_pressed_and_released_in_the_game_tab_only(self):
+        session = session_stub()
+        del session.key
+        session.call = Mock()
+        with patch("bot.keyboard._send_key") as desktop, GameKeyboard(session) as keyboard:
+            keyboard.tap(VK["SPACE"], seconds=0)
+        desktop.assert_not_called()
+        events = [entry.args[1] for entry in session.call.call_args_list]
+        self.assertEqual([e["type"] for e in events], ["rawKeyDown", "keyUp"])
+        for event in events:
+            self.assertEqual((event["key"], event["code"], event["windowsVirtualKeyCode"]),
+                             (" ", "Space", 32))
+
     def test_selects_the_visible_game_tab_when_brave_restores_duplicates(self):
         profile = MagicMock()
         profile.__truediv__.return_value.read_text.return_value = "9222\n/devtools/browser/known"

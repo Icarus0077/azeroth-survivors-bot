@@ -2,7 +2,7 @@
 
 import unittest
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call, patch
 
@@ -128,3 +128,15 @@ class WatcherTests(unittest.TestCase):
                 self.assertEqual(play_one_run(120), (0, "defeat"))
         self.assertIn("model ready", output.getvalue())
         self.assertEqual(popen.call_args.args[0][-2:], ["--max-seconds", "120"])
+
+    def test_redirected_windows_log_survives_unicode_after_defeat(self):
+        process = Mock()
+        process.stdout = iter(('{"kind":"end","outcome":"defeat"}\n',
+                               '{"kind":"memory_report","enemy":"Thornhoof · \ufffd"}\n'))
+        process.wait.return_value = 0
+        with patch("bot.watch.subprocess.Popen") as popen, \
+                TextIOWrapper(BytesIO(), encoding="cp1252") as log, redirect_stdout(log):
+            popen.return_value.__enter__.return_value = process
+            self.assertEqual(play_one_run(120), (0, "defeat"))
+            self.assertEqual(popen.call_args.kwargs["env"]["PYTHONIOENCODING"], "utf-8")
+            self.assertIn(b"memory_report", log.buffer.getvalue())

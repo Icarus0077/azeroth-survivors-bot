@@ -140,6 +140,9 @@ class Guide:
     _totem_offset: int = 0
     _kill_offset: int = 0
     _serial_offset: int = 0
+    _stall_origin: Point | None = None
+    _stall_at: float = float("-inf")
+    _stall_tick: int | None = None
 
     @classmethod
     def from_memory(cls, data: dict) -> Guide:
@@ -177,6 +180,10 @@ class Guide:
                 self._serial_offset = self.last.serial
             self.terrain.reset()
             self.bypass_position = None
+            self._stall_origin = None
+        if self._stall_origin is not None and math.dist(sample.position, self._stall_origin) >= 2.5:
+            # Leaving and coming back to the same log is a new approach.
+            self._stall_origin = None
         total = max(self.last.totems if self.last else 0, sample.totems+self._totem_offset)
         if self.last and total > self.last.totems and sample.last_gap is not None:
             self.gaps.append(sample.last_gap)
@@ -185,6 +192,19 @@ class Guide:
         self.last = sample
         self.terrain.x, self.terrain.y = sample.position
         return sample
+
+    def repeated_stall(self, sample: Reading, now: float) -> bool:
+        """Record a confirmed collision, allowing brief turns and level-up menus."""
+        if (self._stall_origin is None or now - self._stall_at > 12
+                or math.dist(sample.position, self._stall_origin) >= 2.5):
+            self._stall_origin = sample.position
+            repeated = False
+        elif sample.tick == self._stall_tick:
+            return False
+        else:
+            repeated = True
+        self._stall_at, self._stall_tick = now, sample.tick
+        return repeated
 
     def needs_totems(self, seconds: int, duration: int) -> bool:
         if self.last is None:
@@ -240,9 +260,11 @@ class Guide:
               navigation: NavigationMemory, now: float) -> Avoidance | None:
         if sample:
             danger = self.terrain.avoid(heading, now)
-            if danger:
+            if danger and danger.boundary:
                 return danger
-        return navigation.avoid(heading, now, nearby_edges_only=self.recent(now) or bool(sample))
+            # A newly recorded obstacle must never hide a nearby zone edge.
+            return navigation.avoid(heading, now, nearby_edges_only=True) or danger
+        return navigation.avoid(heading, now, nearby_edges_only=self.recent(now))
 
     def recent(self, now: float) -> bool:
         # A single missing HUD packet at launch should not initiate a long

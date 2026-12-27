@@ -1,7 +1,8 @@
 """Obstacle checks for the shared controller without sending keyboard events."""
 
+from dataclasses import replace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -11,7 +12,7 @@ from bot.hazards import OrangeHazard
 from bot.keyboard import VK
 from bot.minimap import CacheBearing
 from bot.movement import Movement
-from bot.obstacles import ForwardProgress, NavigationMemory
+from bot.obstacles import Avoidance, ForwardProgress, NavigationMemory
 from bot.terrain import WaterEstimate
 from bot.zoneguide import Guide, Reading, ZONES
 
@@ -19,9 +20,65 @@ from bot.zoneguide import Guide, Reading, ZONES
 DRY = WaterEstimate(False, 0, 0, 0, 0)
 CHEST = CacheBearing(8, 8, 0)
 WALL = BuildingEstimate(obstacle_turn="D")
+LOG = Reading("Feralas", None, 0, 0, 0, None, (18, 7), (21.75, -10.25),
+              2, 0, (0, 0), 2, 1, None, 70)
 
 
 class SolidRoutes(unittest.TestCase):
+    def test_second_blocked_approach_at_log_jumps_once_in_each_zone(self):
+        for zone in ZONES[1:]:
+            guide, move, keys = Guide(), Movement(1), Mock()
+            with self.subTest(zone=zone), patch.object(move, "_wait", return_value=None):
+                first = guide.observe(replace(LOG, zone=zone), 7)
+                retry = guide.repeated_stall(first, 7)
+                self.assertFalse(retry)
+                self.assertEqual(move.step(keys, False, DRY, None, guided=True,
+                                           heading=(.88, -.47), obstacle_stall=True,
+                                           repeated_stall=retry), "obstacle_backtrack")
+                self.assertEqual(move.step(keys, False, DRY, None), "obstacle_turn")
+                self.assertEqual(move.step(keys, False, DRY, None), "obstacle_detour")
+                keys.reset_mock()
+                second = guide.observe(replace(first, tick=130, position=(21.5, -10.25)), 13)
+                options = dict(guided=True, heading=(.3, .95), obstacle_stall=True,
+                               repeated_stall=guide.repeated_stall(second, 13))
+                self.assertEqual(move.step(keys, False, DRY, None, **options), "obstacle_jump")
+                self.assertEqual(keys.hold.call_args_list, [call(VK["W"]), call(VK["SPACE"])])
+                self.assertEqual(keys.release.call_args_list, [call(VK["SPACE"]), call(VK["W"])])
+                self.assertTrue(move.walked_forward)
+                self.assertEqual(move.step(keys, False, DRY, None, **options), "obstacle_backtrack")
+
+    def test_no_repeat_on_duplicate_frame_departure_timeout_or_hud_reset(self):
+        guide = Guide()
+        first = guide.observe(LOG, 1)
+        self.assertFalse(guide.repeated_stall(first, 1))
+        self.assertFalse(guide.repeated_stall(first, 2))
+        guide.observe(replace(LOG, tick=90, position=(10, 0)), 3)
+        self.assertFalse(guide.repeated_stall(guide.observe(replace(LOG, tick=100), 4), 4))
+        self.assertFalse(guide.repeated_stall(guide.observe(replace(LOG, tick=240), 18), 18))
+        reset = guide.observe(replace(LOG, tick=2, totems=1), 20)
+        self.assertFalse(guide.repeated_stall(reset, 20))
+
+    def test_jump_yields_to_hazards_combat_and_missing_navigation(self):
+        for change in (dict(orange=OrangeHazard(True, ring=True)), dict(escape=True),
+                       dict(health=.5), dict(focus_enemy=True), dict(outward=True),
+                       dict(boundary_message=True), dict(heading=None), dict(guided=False),
+                       dict(building=WALL), dict(building=BuildingEstimate(inside=True)),
+                       dict(water=WaterEstimate(True, .3, .5, .2, 0)),
+                       dict(avoidance=Avoidance((-1, 0), True, "D"))):
+            move, keys = Movement(1), Mock()
+            options = dict(water=DRY, cache=None, boundary_message=False, guided=True,
+                           heading=(1, 0), obstacle_stall=True, repeated_stall=True)
+            with self.subTest(change=change), patch.object(move, "_wait", return_value=None):
+                move.step(keys, **(options | change))
+                self.assertNotIn(call(VK["SPACE"]), keys.hold.call_args_list)
+
+    def test_new_stall_does_not_hide_known_edge(self):
+        guide, navigation = Guide(), NavigationMemory()
+        sample = guide.observe(LOG, 7)
+        navigation.remember((1, 0), "A", 7, boundary=True)
+        guide.terrain.remember((1, 0), "D", 8)
+        self.assertTrue(guide.guard(sample, (1, 0), navigation, 8).boundary)
+
     def test_pillar_and_low_log_in_both_directions(self):
         for colour in ((31, 65, 26), (58, 46, 31)):
             for shape in ("pillar", "log"):

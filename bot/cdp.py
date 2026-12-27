@@ -254,7 +254,7 @@ class CdpSession:
             key, code = chr(vk), f"Digit{chr(vk)}"
         else:
             key, code = {13: ("Enter", "Enter"), 27: ("Escape", "Escape"),
-                         38: ("ArrowUp", "ArrowUp")}[vk]
+                         32: (" ", "Space"), 38: ("ArrowUp", "ArrowUp")}[vk]
         self.call("Input.dispatchKeyEvent", {
             "type": "keyUp" if up else "rawKeyDown", "key": key, "code": code,
             "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk,

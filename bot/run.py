@@ -456,12 +456,15 @@ def main() -> None:
                     near_water=(water.risk or (inland is not None and abs(inland) > 35))
                     and not (water.surrounded or movement.river.active or orange.risk
                              or building.inside or building.turn_away))
+                repeated_stall = False
                 if obstacle_stall:
                     progress.reset()
+                    if sample:
+                        repeated_stall = guide.repeated_stall(sample, now)
                     image.save(run_dir / f"obstacle-{int(now-start):04d}.png")
                     log("obstacle_stall", timer=observation.timer, zone=boss_route.zone,
                         displacement=round(displacement, 1), position=sample.position if sample else None,
-                        heading=heading, previous_action=last_movement_result)
+                        heading=heading, previous_action=last_movement_result, repeated=repeated_stall)
                     # A red attack can take priority over the ordinary
                     # obstacle detour. The collision still belongs in memory.
                     obstacle_turn = orange.safer_turn() if orange.risk else movement.obstacle_turn
@@ -504,6 +507,7 @@ def main() -> None:
                                                 orange=orange,
                                                 health=last_health,
                                                 obstacle_stall=obstacle_stall,
+                                                repeated_stall=repeated_stall,
                                                 water_stall=water_stall,
                                                 blocked_turn=blocked_turn,
                                                 heading=heading,

@@ -38,6 +38,7 @@ class Movement:
         self.obstacle_turn = "D"
         self.obstacle_steps = 0
         self.obstacle_last_at = float("-inf")
+        self.last_jump_at = float("-inf")
         self.visual_turn: str | None = None
         self.visual_until = float("-inf")
         self.visual_steps = 0
@@ -175,7 +176,8 @@ class Movement:
              avoidance: Avoidance | None = None, course: CacheBearing | None = None,
              rear_blocked: bool = False, guided: bool = False,
              lair: CacheBearing | None = None, escape: bool = False,
-             roam_turn: str | None = None, outward: bool = False) -> str:
+             roam_turn: str | None = None, outward: bool = False,
+             repeated_stall: bool = False) -> str:
         now = time.monotonic()
         follow_reverse = now < self.retreat_reverse_until
         self.retreat_reverse_until = float("-inf")
@@ -324,6 +326,24 @@ class Movement:
             self.roam_phase_since = time.monotonic()
             return self._pulse(keyboard, "W", .45, "shore_escape")
         self.shore_direction = None
+        if (obstacle_stall and repeated_stall and guided and heading is not None
+                and now - self.last_jump_at >= 10 and self.obstacle_pending
+                and not (boundary_message or self.boundary_pending or self.boundary_phase
+                         or now < self.boundary_safety_until or outward
+                         or (avoidance and avoidance.boundary)
+                         or building.obstacle_turn or inland is not None
+                         or orange.risk or self.orange_escaping or escape
+                         or self.retreating or focus_enemy or boss_visible)):
+            # A low log can pin the player even after backing up and
+            # turning. Jump once, release both keys and recheck position
+            # before continuing. A failed jump falls back to the detour.
+            self.last_jump_at = self.obstacle_last_at = now
+            self.obstacle_attempts += 1
+            self.obstacle_pending = False
+            self.obstacle_forced_turn = None
+            self.obstacle_phase = 0
+            self.walked_forward = True
+            return self._pulse(keyboard, ("W", "SPACE"), .45, "obstacle_jump")
         if (building.obstacle_turn and not obstacle_stall and not self.boundary_pending
                 and self.boundary_phase not in (1, 2) and self.obstacle_phase not in (1, 2)
                 and not self.obstacle_pending and self.orange_phase != "blocked_turn"

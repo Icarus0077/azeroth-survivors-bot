@@ -40,6 +40,10 @@ Een `obstacle_preview` is een voorzorgsactie. Tel alleen `obstacle_stall` als ge
 
 De proef `20261227-163505` in Feralas eindigde bij 07:45 door War Stomp. De bot opende zes kisten, versloeg één baas en kreeg geen grensmeldingen. Bij 04:25, 04:41 en 05:09 kwam de bot na een blokkade weer los. De totemtelling was onvolledig. De extra herkenning van hellingen, kortere omweg bij een nabije kist en correctie voor de herstart van de kaart zijn daarna offline gecontroleerd. Op de drie blokkadebeelden en het beeld bij 07:37 liet de besturing de vooruittoets los. Volledig herstel na die acties is nog niet live bevestigd.
 
+De Feralas-proef `20261227-190801` eindigde na 04:13 door Sacrifice van Zevrim Thornhoof. Elf van de twaalf blokkademeldingen kwamen van één liggende boomstam. Vanaf 00:07 kwam de Shaman daar nauwelijks vooruit. De gebruiker drukte rond 01:10 op spatie en toen kwam de Shaman los. De blokkade bij 02:34 was kort. Er gingen drie kisten open en er waren geen grensmeldingen.
+
+Probeer in alle zones eerst de gewone omweg. Bij een herhaalde blokkade binnen 12 seconden op dezelfde plek mag de bot kort vooruit springen met spatie. Houd minstens 10 seconden tussen sprongen. Geef water, gebouwen, zonegrenzen en gevaar voorrang. Tel `obstacle_jump_attempts` als pogingen. Controleer de positie en de beelden na de sprong om te beoordelen of die hielp. Bij het offline teruglezen van de beelden koos de bot om 00:13 voor de sprong. Een automatische sprong is nog niet live bevestigd.
+
 ## Diagnose bij een nieuwe melding
 
 1. Lees de nieuwste `summary.json` en `events.jsonl` onder `artifacts/runs/`. Bekijk relevante opgeslagen beelden bij grensmeldingen, vastlopers, gemiste kisten en nederlagen.

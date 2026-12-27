@@ -134,6 +134,7 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     totems = None
     gaps = []
     confirmed_kills = 0
+    jump_attempts = 0
     with log_path.open(encoding="utf-8") as source:
         for line in source:
             try:
@@ -146,6 +147,8 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
             if not isinstance(kind, str):
                 continue
             counts[kind] = counts.get(kind, 0) + 1
+            if kind == "obstacle_recovery" and record.get("action") == "obstacle_jump":
+                jump_attempts += 1
             if kind == "totems" and type(record.get("estimated")) is int:
                 totems = {key: record.get(key) for key in ("estimated", "goal", "spacing_goal_m")}
                 if isinstance(record.get("last_gap_m"), (int, float)):
@@ -207,7 +210,7 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     if boundary_warnings >= 2:
         issues.append(f"Zonegrens {boundary_warnings} keer geraakt.")
     if obstacle_stalls >= 2:
-        issues.append(f"Tegen vast terrein {obstacle_stalls} keer vastgelopen.")
+        issues.append(f"{obstacle_stalls} blokkademeldingen. Meerdere meldingen kunnen bij dezelfde plek horen.")
     if counts.get("bank_retrace", 0) >= 2:
         issues.append("Meerdere keren bij een oever vastgelopen.")
     if counts.get("cache_stuck", 0) >= 2 or (counts.get("cache_detour", 0) >= 2
@@ -224,6 +227,7 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
             "totems": totems, "confirmed_focus_kills": confirmed_kills,
             "game_seconds": game_seconds, "elapsed_seconds": round(elapsed, 1),
             "boundary_warnings": boundary_warnings, "obstacle_stalls": obstacle_stalls,
+            "obstacle_jump_attempts": jump_attempts,
             "cache_opened": cache_opened, "cache_stuck": counts.get("cache_stuck", 0),
             "cache_detours": counts.get("cache_detour", 0),
             "bank_retraces": counts.get("bank_retrace", 0),

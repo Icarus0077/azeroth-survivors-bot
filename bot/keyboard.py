@@ -136,6 +136,7 @@ VK = {
     "3": ord("3"),
     "R": ord("R"),
     "ENTER": win32con.VK_RETURN,
+    "SPACE": win32con.VK_SPACE,
     "ESCAPE": win32con.VK_ESCAPE,
     "UP": win32con.VK_UP,
 }

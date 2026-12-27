@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import msvcrt
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -87,11 +88,20 @@ def play_one_run(max_seconds: int, *, profile: Path | None = None) -> tuple[int,
     if profile is not None:
         command.extend(("--background", "--profile", str(profile.resolve())))
     outcome: str | None = None
+    # Windows otherwise writes redirected child output in the system code
+    # page, while our reader expects UTF-8 (including OCR text in JSON).
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                           text=True, encoding="utf-8", errors="replace", bufsize=1) as process:
         assert process.stdout is not None
         for line in process.stdout:
-            print(line, end="", flush=True)
+            try:
+                print(line, end="", flush=True)
+            except UnicodeEncodeError:
+                # The watcher's own output may also be redirected to a
+                # legacy file. Keep parsing the original, unescaped record.
+                print(line.encode("ascii", "backslashreplace").decode("ascii"),
+                      end="", flush=True)
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
