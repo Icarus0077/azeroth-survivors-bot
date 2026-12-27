@@ -132,7 +132,7 @@ class Guide:
     changed_at: float = float("-inf")
     # Unlike persistent minimap marks these are in metres from this run's spawn.
     terrain: NavigationMemory = field(default_factory=lambda: NavigationMemory(
-        boundary_radius=19, obstacle_radius=7))
+        boundary_radius=19, obstacle_radius=11))
     bypass_position: Point | None = None
     bypass_until: float = 0
     orbit: int = 1
@@ -160,16 +160,21 @@ class Guide:
             return None
         # A single bot process covers one run. The game's HUD can restart
         # its local counters and coordinate origin partway through that run.
-        if self.last and (sample.kills + self._kill_offset < self.last.kills
-                          or sample.serial + self._serial_offset < self.last.serial
-                          or (not sample.serial and sample.totems + self._totem_offset < self.last.totems)
-                          or (sample.position == (0, 0) and math.hypot(*self.last.position) > 16
-                              and sample.last_totem == (0, 0) and not sample.serial)):
+        reset_target = self.last and (sample.kills + self._kill_offset < self.last.kills
+                                      or sample.serial + self._serial_offset < self.last.serial)
+        # A loot menu can reset the origin and active totem count without
+        # resetting the kill counter. Old obstacle locations must go too.
+        reset_position = self.last and sample.position == (0, 0) and (
+            sample.last_totem == (0, 0) and math.hypot(*self.last.position) > 16)
+        reset_casts = (self.last and sample.totems + self._totem_offset < self.last.totems
+                       and (not sample.serial or sample.totems > 0))
+        if self.last and (reset_target or reset_position or reset_casts):
             # On the first packet of a restarted HUD the active group is
             # included again. Use it as the new baseline, not as fresh casts.
             self._totem_offset = self.last.totems - sample.totems
-            self._kill_offset = self.last.kills
-            self._serial_offset = self.last.serial
+            if reset_target:
+                self._kill_offset = self.last.kills
+                self._serial_offset = self.last.serial
             self.terrain.reset()
             self.bypass_position = None
         total = max(self.last.totems if self.last else 0, sample.totems+self._totem_offset)

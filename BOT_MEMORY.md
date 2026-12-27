@@ -32,6 +32,14 @@ Volg de afstand tussen de laatste zes gemeten plaatsingen ook na de honderdste t
 
 De Feralas-proef `20261227-161234` duurde volgens het eindscherm 08:43. Er waren geen grensmeldingen, vier korte blokkades, zeven kisten en twee verslagen bazen. ZoneGuide schatte 343 totems en mat gemiddeld 9,49 meter over 157 afstanden. De laatste klap was een melee-aanval van een Longtooth Runner. De eerdere reactie op snel gezondheidsverlies en de ruimere voorbereidingstijd voor een grote totemafstand zijn na die proef toegevoegd en alleen offline getest. Gebruik de tijd op het eindscherm als een losse klokmeting daarvan afwijkt.
 
+## Blokkades herkennen en omzeilen
+
+Controleer bij elke stap de doorgang voor de Shaman, ook tijdens snel ontwijken. Draai bij pilaren, hekken, obstakels en steile hellingen naar de vrije kant. Houd die kant even aan. Controleer vóór een stap terug of de weg vrij is. Stuur opnieuw naar een nabije kist zodra de doorgang vrij is. Controleer de werkelijke verplaatsing tussen de meetmomenten, ook bij meerdere korte bewegingen tegen hetzelfde obstakel.
+
+Een `obstacle_preview` is een voorzorgsactie. Tel alleen `obstacle_stall` als gemeten blokkade en bekijk het bijbehorende beeld `obstacle-*.png`. Controleer ook de laatste posities bij een nederlaag. Een herstart van de positiebalk kan de kaartcoördinaten en het aantal totems tegelijk terugzetten terwijl de teller van verslagen vijanden doorloopt. Laat de oude obstakels dan los.
+
+De proef `20261227-163505` in Feralas eindigde bij 07:45 door War Stomp. De bot opende zes kisten, versloeg één baas en kreeg geen grensmeldingen. Bij 04:25, 04:41 en 05:09 kwam de bot na een blokkade weer los. De totemtelling was onvolledig. De extra herkenning van hellingen, kortere omweg bij een nabije kist en correctie voor de herstart van de kaart zijn daarna offline gecontroleerd. Op de drie blokkadebeelden en het beeld bij 07:37 liet de besturing de vooruittoets los. Volledig herstel na die acties is nog niet live bevestigd.
+
 ## Diagnose bij een nieuwe melding
 
 1. Lees de nieuwste `summary.json` en `events.jsonl` onder `artifacts/runs/`. Bekijk relevante opgeslagen beelden bij grensmeldingen, vastlopers, gemiste kisten en nederlagen.

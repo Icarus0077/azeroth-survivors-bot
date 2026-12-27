@@ -38,6 +38,10 @@ class Movement:
         self.obstacle_turn = "D"
         self.obstacle_steps = 0
         self.obstacle_last_at = float("-inf")
+        self.visual_turn: str | None = None
+        self.visual_until = float("-inf")
+        self.visual_steps = 0
+        self.pass_until = float("-inf")
         self.shore_direction: str | None = None
         self.shore_escape_until = float("-inf")
         self.shore_turn_needed = False
@@ -320,6 +324,45 @@ class Movement:
             self.roam_phase_since = time.monotonic()
             return self._pulse(keyboard, "W", .45, "shore_escape")
         self.shore_direction = None
+        if (building.obstacle_turn and not obstacle_stall and not self.boundary_pending
+                and self.boundary_phase not in (1, 2) and self.obstacle_phase not in (1, 2)
+                and not self.obstacle_pending and self.orange_phase != "blocked_turn"
+                and inland is None):
+            # Stop pushing into a visible post even when the previous input
+            # came from a fast dodge. Commit to one side across camera turns.
+            if now > self.visual_until or self.visual_turn is None:
+                self.visual_steps = 0
+                self.visual_turn = building.obstacle_turn
+            if avoidance and avoidance.boundary and heading:
+                cross = heading[0]*avoidance.heading[1] - heading[1]*avoidance.heading[0]
+                if abs(cross) > .15:
+                    self.visual_turn = "D" if cross > 0 else "A"
+            elif (self.visual_steps == 0 and (orange.risk or self.retreating or escape)
+                  and course and abs(course.right) > .45):
+                self.visual_turn = "D" if course.right > 0 else "A"
+            self.visual_until = now + 2.5
+            self.visual_steps += 1
+            self.cache_best_distance = float("inf")
+            self.roam_phase_since = now
+            if (self.visual_steps == 1 and guided and walked_forward
+                    and (orange.risk or escape or self.retreating) and not rear_blocked):
+                # When a ground effect covers the base of a wall, gain
+                # clearance immediately rather than just turning on the spot.
+                return self._pulse(keyboard, ("S", self.visual_turn), .32, "obstacle_clearance")
+            if self.visual_steps == 3 and not rear_blocked and not avoidance:
+                return self._pulse(keyboard, ("S", self.visual_turn), .32, "obstacle_clearance")
+            if self.visual_steps >= 4:
+                # A repeating view can also be a false detection. Never
+                # turn indefinitely on a static screen.
+                self.visual_turn = None
+            else:
+                return self._pulse(keyboard, self.visual_turn, .36, "obstacle_preview")
+        elif not building.obstacle_turn:
+            if self.visual_turn and now <= self.visual_until:
+                # Move past the post on the clear side before a cache or
+                # the previous cast can pull us straight back towards it.
+                self.pass_until = now + 1.6
+            self.visual_turn = None
         if obstacle_stall and (orange.risk or self.orange_phase is not None):
             # Turning while holding W does not escape a wall. Back off and
             # retry on another heading even when a boss warning covers it.
@@ -533,8 +576,11 @@ class Movement:
             # flank once for a rock face, then try the opposite side. Check
             # the terrain after every step rather than committing to a long
             # blind walk.
-            self.obstacle_steps = 6 + 2 * self.obstacle_retries
-            self.obstacle_phase = 1
+            # With live positions two checked strides are enough to pass
+            # most pillars. A blind six-step flank can hit the next wall.
+            self.obstacle_steps = ((2 + self.obstacle_retries) if guided
+                                   else (6 + 2 * self.obstacle_retries))
+            self.obstacle_phase = 2 if rear_blocked else 1
             self.obstacle_last_at = now
             self.avoid_cache_until = max(self.avoid_cache_until, now + 10)
             self.cache_best_distance = float("inf")
@@ -627,6 +673,15 @@ class Movement:
             self.foe_active = False
             self.foe_phase = 0
             self.roam_phase_since = time.monotonic()
+        if (now < self.pass_until and not outward and not avoidance
+                and inland is None and not building.obstacle_turn):
+            if cache is not None and cache.distance <= 14:
+                # At 4-5 m a long flank can overshoot the chest entirely.
+                # Reacquire it on this clear frame and use short cache steps.
+                self.pass_until = float("-inf")
+            else:
+                self.walked_forward = True
+                return self._moving_pulse(keyboard, None, .25, "obstacle_pass")
         if outward and course and (not cache or now <= self.avoid_cache_until):
             return self._steer(keyboard, course, "roam_inward", False)
         if cache is not None and time.monotonic() > self.avoid_cache_until:

@@ -24,7 +24,7 @@ from bot.minimap import CacheBudget, bank_turn, find_lair, map_heading, map_text
 from bot.memory import BotMemory, defeat_cause
 from bot.mouse import click_client
 from bot.movement import Movement
-from bot.obstacles import NavigationMemory, ObstacleTracker, WaterStallTracker
+from bot.obstacles import ForwardProgress, NavigationMemory, ObstacleTracker, WaterStallTracker
 from bot.terrain import detect_water
 from bot.vision import (Vision, canonical_spell, choose_card, choose_treasure,
                         hud_health_fraction, movement_in_chat, preferred_jewelry)
@@ -58,6 +58,7 @@ def main() -> None:
     movement = Movement(hwnd)
     boundary_tracker = BoundaryTracker()
     obstacle_tracker = ObstacleTracker()
+    progress = ForwardProgress()
     navigation = NavigationMemory()
     memory = BotMemory(args.artifacts.parent / "bot_memory.json")
     guide = Guide.from_memory(memory.data)
@@ -168,16 +169,20 @@ def main() -> None:
                         last_health = fast_health
                 escaping = movement.river.active
                 building = detect_building(image, in_river=water.surrounded or escaping)
+                blocked_step = progress.update(sample.position if sample else None,
+                                               sample.tick if sample else None,
+                                               movement.walked_forward and last_state == "playing")
                 # Boss movement continues through OCR. Stop moving forward as soon
                 # as the current frame shows an unsafe path.
                 if (orange.risk or hit or water.risk or water.surrounded or building.inside
-                        or building.turn_away or outward
+                        or building.turn_away or building.obstacle_turn or outward or blocked_step is not None
                         or (sample and heading and guide.guard(sample, heading, navigation, time.monotonic()))):
                     keyboard.release(VK["W"])
                 # Boss ground warnings can resolve while OCR is still reading
                 # the screen. Dodge one frame immediately, then require a full
                 # observation before another fast dodge so menus stay readable.
                 if (fast_dodge_armed and last_state == "playing" and (orange.risk or hit)
+                        and blocked_step is None
                         and not (water.risk or water.surrounded or movement.river.active
                                  or movement.shore_direction is not None
                                  or building.inside or building.turn_away)):
@@ -193,7 +198,8 @@ def main() -> None:
                                                  avoidance=guard, guided=bool(sample),
                                                  rear_blocked=guide.rear_blocked(sample, heading, navigation, quick_now))
                     last_movement_result = quick_result
-                    log("orange_avoidance" if orange.risk else "critical_retreat",
+                    log("obstacle_recovery" if quick_result.startswith("obstacle_") else
+                        "orange_avoidance" if orange.risk else "critical_retreat",
                         action=quick_result, fast=True, health=last_health,
                         timer=None if not last_game_seconds else
                         f"{last_game_seconds // 60:02d}:{last_game_seconds % 60:02d}",
@@ -222,6 +228,7 @@ def main() -> None:
                     continue
                 chat_cancelled = False
                 if observation.state != "playing":
+                    progress.reset()
                     last_position = None
                     previous_terrain = None
                     obstacle_tracker.stalled_frames = 0
@@ -434,21 +441,27 @@ def main() -> None:
                         saved=saved, persisted=persisted,
                         x=round(navigation.x, 1), y=round(navigation.y, 1))
                 inland = None if building.inside else bank_turn(image)
+                safe_ground = not (boundary or movement.boundary_phase in (1, 2, 3)
+                                   or water.risk or water.surrounded or movement.river.active
+                                   or movement.shore_direction is not None
+                                   or building.inside or building.turn_away or inland is not None)
                 obstacle_stall = obstacle_tracker.update(
-                    displacement, movement.walked_forward,
-                    safe_ground=not (boundary or movement.boundary_phase in (1, 2, 3)
-                                     or water.risk or water.surrounded or movement.river.active
-                                     or movement.shore_direction is not None
-                                     or building.inside or building.turn_away or inland is not None),
+                    displacement, movement.walked_forward, safe_ground=safe_ground,
                     recovering=movement.obstacle_phase in (3, 5))
+                if safe_ground and blocked_step is not None:
+                    obstacle_stall = True
+                    displacement = blocked_step
                 water_stall = water_stall_tracker.update(
                     displacement, last_movement_result,
                     near_water=(water.risk or (inland is not None and abs(inland) > 35))
                     and not (water.surrounded or movement.river.active or orange.risk
                              or building.inside or building.turn_away))
                 if obstacle_stall:
+                    progress.reset()
+                    image.save(run_dir / f"obstacle-{int(now-start):04d}.png")
                     log("obstacle_stall", timer=observation.timer, zone=boss_route.zone,
-                        displacement=round(displacement, 1))
+                        displacement=round(displacement, 1), position=sample.position if sample else None,
+                        heading=heading, previous_action=last_movement_result)
                     # A red attack can take priority over the ordinary
                     # obstacle detour. The collision still belongs in memory.
                     obstacle_turn = orange.safer_turn() if orange.risk else movement.obstacle_turn

@@ -14,6 +14,7 @@ class BuildingEstimate:
     inside: bool = False
     exit_x: float | None = None
     turn_away: str | None = None
+    obstacle_turn: str | None = None
 
 
 # Use the same HUD proportions as the minimap reader, at half resolution.
@@ -47,6 +48,110 @@ def _exit_x(frame: np.ndarray) -> float | None:
     return float((centers[best, 0] + 10) / frame.shape[1])
 
 
+def _low_barrier(gray: np.ndarray) -> str | None:
+    """A low log or fence has a dark solid band below its long leading edge."""
+    smooth = cv2.GaussianBlur(gray, (7, 7), 1.5)
+    segments = cv2.HoughLinesP(cv2.Canny(smooth, 24, 55), 1, np.pi/180, 48,
+                               minLineLength=120, maxLineGap=7)
+    if segments is None:
+        return None
+    for x, y, x2, y2 in segments.reshape(-1, 4):
+        if (abs(y2-y) > .45*(x2-x) or (y+y2)/2 < 80
+                or x > 320 or x2 < 225):
+            continue
+        t = np.linspace(.1, .9, 12)
+        xs, ys = (x+t*(x2-x)).astype(int), (y+t*(y2-y)).astype(int)
+        if ys.max() > 175:
+            continue
+        above = smooth[ys-10, xs].astype(float)
+        below = smooth[ys+12, xs].astype(float)
+        if ((above-below > 12).mean() >= .75 and above.mean() < 160
+                and below.max() <= 100 and np.abs(below-smooth[ys+30, xs]).mean() <= 12):
+            return "A" if x+x2 > gray.shape[1] else "D"
+    return None
+
+
+def _close_slope(gray: np.ndarray) -> str | None:
+    """Detect a steep surface filling the lane even without straight edges."""
+    # A close rock or bank has broad bands of stretched texture instead
+    # of the fine ground texture still visible on the open side. Require
+    # both structure and smoothness so sky, fog and flat colours don't count.
+    crop = gray[8:198].astype(np.float32)
+    smooth = cv2.GaussianBlur(crop, (5, 5), 1.2)
+    coarse = cv2.GaussianBlur(crop, (25, 25), 7)
+    fine = cv2.GaussianBlur(np.abs(crop-smooth), (17, 17), 4)
+    bands = cv2.GaussianBlur(np.abs(smooth-coarse), (17, 17), 4)
+    surface = (fine < 1.6) & (bands > 1.3) & (bands > 2.65*fine) & (crop < 180)
+    if surface[:, 90:450].mean() < .39:
+        # A grassy bank may still have sharp detail. Its upright texture
+        # dominates across the lane, unlike the foreshortened ground.
+        dx = np.abs(cv2.Sobel(crop, cv2.CV_32F, 1, 0))
+        dy = np.abs(cv2.Sobel(crop, cv2.CV_32F, 0, 1))
+        vertical = cv2.boxFilter(dx-dy, -1, (19, 19))
+        surface = vertical > .10 * cv2.boxFilter(dx+dy+.1, -1, (19, 19))
+        if surface[:, 90:450].mean() < .60:
+            return None
+    return "A" if surface[:, :205].mean() < surface[:, -205:].mean() else "D"
+
+
+def _solid_turn(frame: np.ndarray) -> str | None:
+    """Look above the character for a post, a solid face or a stack of beams.
+
+    The colour of the same kind of wall varies between maps. Look for its
+    structure across the walking lane, excluding bright spells and the HUD.
+    """
+    view = frame[145:355, 160:704]
+    gray = cv2.cvtColor(view, cv2.COLOR_RGB2GRAY)
+    centre = gray[10:175, 160:384].astype(np.float32)
+    across = np.abs(centre[:, 4:] - centre[:, :-4]).mean()
+    along = np.abs(centre[4:] - centre[:-4]).mean()
+    # Up close a broad fluted pillar fills the view and hides both edges.
+    face = (1.3 < across < 9 and along < 4 and across > 1.37*along
+            and 22 < centre.mean() < 175 and centre.std() > 5)
+    textures = [np.abs(np.diff(strip.astype(np.float32), axis=0)).mean()
+                for strip in (gray[:, :165], gray[:, -165:])]
+    lines = cv2.createLineSegmentDetector().detect(gray)[0]
+    left = right = 0.
+    structure = False
+    if lines is not None:
+        x, y, x2, y2 = lines.reshape(-1, 4).T
+        dx, dy = np.abs(x-x2), np.abs(y-y2)
+        mx, my = (x+x2)/2, (y+y2)/2
+        posts = (dy >= 43) & (dx < .28*dy)
+        rails = (dx >= 64) & (dy < .32*dx)
+        candidates = np.flatnonzero((posts | rails) & (my > 30))
+        if candidates.size:
+            # Sample on both sides of each line to reject glowing attacks.
+            hot = cv2.dilate(view.max(axis=2), np.ones((9, 9), np.uint8))
+            t = np.linspace(.1, .9, 9)
+            sx = x[candidates, None] + t*(x2-x)[candidates, None]
+            sy = y[candidates, None] + t*(y2-y)[candidates, None]
+            lit = hot[sy.astype(int), sx.astype(int)] > 185
+            candidates = candidates[lit.mean(axis=1) < .35]
+            central = candidates[np.abs(mx[candidates]-272) < 110 + .5*dx[candidates]]
+            uprights = central[posts[central]]
+            beams = central[rails[central]]
+            structure = bool(
+                (len(uprights) >= 2 and np.ptp(mx[uprights]) > 14)
+                or (len(beams) >= 2 and np.ptp(my[beams]) > 12 and dx[beams].max() > 95)
+                or (len(uprights) and len(beams) and dy[uprights].max() > 55))
+            if (len(uprights) and dy[uprights].max() > 75
+                    and min(textures) < 2 and max(textures) > 3.5):
+                face = True
+            for i in candidates:
+                weight = max(dx[i], dy[i])
+                if mx[i] < 272:
+                    left += weight
+                else:
+                    right += weight
+    if not (face or structure):
+        return _low_barrier(gray) or _close_slope(gray)
+    if face and abs(textures[0] - textures[1]) > 1.5:
+        # A visible open flank usually has more ground texture than a pillar.
+        return "A" if textures[0] > textures[1] else "D"
+    return "A" if left < right else "D"
+
+
 def detect_building(image: Image.Image, *, in_river: bool = False) -> BuildingEstimate:
     frame = cv2.resize(np.asarray(image), (864, 686), interpolation=cv2.INTER_AREA)
     if _indoors(frame):
@@ -58,16 +163,16 @@ def detect_building(image: Image.Image, *, in_river: bool = False) -> BuildingEs
     hsv = cv2.cvtColor(view, cv2.COLOR_RGB2HSV)
     wall = cv2.inRange(hsv, (0, 0, 23), (179, 42, 155))
     if np.mean(wall[:230, 110:382]) < .4 * 255:
-        return BuildingEstimate()
+        return BuildingEstimate(obstacle_turn=None if in_river else _solid_turn(frame))
     lines = cv2.createLineSegmentDetector().detect(cv2.cvtColor(view, cv2.COLOR_RGB2GRAY))[0]
     if lines is None:
-        return BuildingEstimate()
+        return BuildingEstimate(obstacle_turn=None if in_river else _solid_turn(frame))
     x1, y1, x2, y2 = lines.reshape(-1, 4).T
     dx, dy = np.abs(x2 - x1), np.abs(y2 - y1)
     posts = (dy >= 47) & (dx < .31 * dy)
     beams = (dx >= 60) & (dy < .55 * dx)
     if not np.any(posts) or (np.count_nonzero(beams) < 2 and np.count_nonzero(posts) < 3):
-        return BuildingEstimate()
+        return BuildingEstimate(obstacle_turn=None if in_river else _solid_turn(frame))
     # Rock faces beside the river form vertical edges too. During a river
     # escape require a post and two fairly level beams before turning away.
     if in_river and (not np.any(posts & (dx < .15 * dy))

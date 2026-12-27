@@ -145,6 +145,60 @@ class NavigationMemory:
 
 
 @dataclass
+class ForwardProgress:
+    """Track actual progress including the fast frames between OCR passes."""
+    last: tuple[float, float] | None = None
+    tick: int | None = None
+    recent: list[tuple[float, float]] = field(default_factory=list)
+    turns: int = 0
+
+    def reset(self) -> None:
+        self.last = None
+        self.tick = None
+        self.turns = 0
+        self.recent.clear()
+
+    def update(self, position: tuple[float, float] | None, tick: int | None,
+               forward: bool) -> float | None:
+        """Return the size of a blocked step or confined back-and-forth."""
+        if position is None or tick is None:
+            self.reset()
+            return None
+        previous, stamp = self.last, self.tick
+        self.last, self.tick = position, tick
+        if previous is None or stamp is None:
+            self.recent.clear()
+            return None
+        # A duplicate frame cannot establish a collision. Large time gaps
+        # may span menus or a restart of the HUD's coordinate origin.
+        elapsed = (tick - stamp) % 256
+        if elapsed < 3:
+            return None
+        if elapsed > 24:
+            self.recent.clear()
+            return None
+        step = math.dist(position, previous)
+        if not forward:
+            # A brief turn between two dodge attempts is not evidence that
+            # the obstruction has gone. Never count the turn as a collision.
+            self.turns += 1
+            if self.turns > 2 or step >= 3:
+                self.recent.clear()
+            return None
+        self.turns = 0
+        if step >= 3:
+            self.recent.clear()
+            return None
+        self.recent.append(previous)
+        self.recent = self.recent[-3:]
+        if step == 0 or (len(self.recent) == 3 and
+                         all(math.dist(position, p) < 2.5 for p in self.recent)):
+            self.recent.clear()
+            return step
+        return None
+
+
+@dataclass
 class ObstacleTracker:
     stalled_frames: int = 0
     turn_frames: int = 0
