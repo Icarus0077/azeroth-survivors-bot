@@ -5,9 +5,9 @@ Dit bestand bewaart de vaste wensen voor vervolgwerk. De bot bewaart zijn eigen 
 ## Vaste opdracht
 
 - Shaman op Normal in alle 13 zones. De gebruiker kiest elke zone en klikt zelf op Enter. De achtergrondbewaker bestuurt daarna die ene run in Brave. Na de overwinning stopt hij, controleert uitrusting en wacht op de volgende zone.
-- Versla de vier getimede bazen wanneer ze verschijnen, één tegelijk. Versla de eindbaas om de zone te winnen. Blijf tijdens gevechten bewegen en ontwijk rode en oranje aanvallen.
+- Versla elites en bazen één voor één in alle 13 zones: houd één gekozen doel vast tot een bevestigde kill voordat de bot het volgende doel kiest. De vier getimede bazen komen eerst wanneer ze verschijnen; versla daarna de eindbaas om de zone te winnen. Blijf tijdens aanvallen op afstand van de elite of baas, beweeg om hem heen en ontwijk rode en oranje aanvallen.
 - Open kisten zodra `Gold ≥ cacheprijs`, zolang de route veilig is. Blijf binnen de speelzone; vermijd water, huizen, hekken, bomen, bergen, muren en hoeken. Gebruik een omleiding na een blokkade.
-- Spreuken: Magma Totem, Healing Wave, Frost Shock en daarna Searing Totem. Geef Healing Wave en kortere cooldown voor genezing prioriteit. Sla Lightning Bolt over wanneer de voorkeursvaardigheden beschikbaar zijn. Kies extra doelwitten, gebied en totemduur; plaats minstens 14 totems in totaal per run.
+- Spreuken: Magma Totem, Healing Wave, Frost Shock en daarna Searing Totem. Geef Healing Wave en kortere cooldown voor genezing prioriteit. Sla Lightning Bolt over wanneer de voorkeursvaardigheden beschikbaar zijn. Kies extra doelwitten, gebied en totemduur. Nieuw doel: minstens 100 geplaatste totems in totaal per run, onderweg ongeveer elke 5 meter een totem in elke zone. Het spel plaatst totems automatisch; dit doel moet nog meetbaar en uitvoerbaar worden gemaakt in de bot.
 - Uitrusting: Dragonslayer Ring en Quick Strike Ring, anders Blooddrinkers Band. Blackhand's Breath en Star of Mystaria of Talisman of Ephemeral Power. Magma Legendary amulet of Eye of Hakkar. Trek gevonden betere gewone en Legendary-uitrusting aan wanneer de run eindigt.
 - Heroic en een Windows-app met start- en stopknoppen zijn wensen voor een latere versie.
 
