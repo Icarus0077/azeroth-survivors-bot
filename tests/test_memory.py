@@ -27,6 +27,33 @@ class BotMemoryTests(unittest.TestCase):
         self.path = self.root / "bot_memory.json"
         self.terrain = np.random.default_rng(42).integers(10, 50, (161, 161), dtype=np.uint8)
 
+    def test_goals_survive_a_run_and_loading_another_zone(self):
+        memory = BotMemory(self.path)
+        memory.bind("Feralas", self.terrain, NavigationMemory(), 10)
+        log_path = self.root / "events.jsonl"
+        log_path.write_text('{"kind":"end","outcome":"defeat"}\n', encoding="utf-8")
+        memory.record_run(log_path)
+        BotMemory(self.path).bind("Arathi Basin", self.terrain, NavigationMemory(), 20)
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        goals = saved["user_goals"]
+        self.assertEqual(goals["zones"], "alle 13")
+        self.assertEqual((goals["totems_per_run"], goals["totem_spacing_meters"]), (100, 5))
+        for key in ("targeting", "combat_distance", "caches", "zone_boundaries"):
+            self.assertTrue(goals[key])
+        self.assertEqual(len(saved["runs"]), 1)
+
+    def test_partial_memory_gains_missing_goals_without_losing_preferences_or_history(self):
+        old = {"version": 1, "areas": {}, "runs": [{"run": "earlier"}],
+               "user_goals": {"totems_per_run": 120, "custom": "keep"}}
+        self.path.write_text(json.dumps(old), encoding="utf-8")
+        BotMemory(self.path).bind("Feralas", self.terrain, NavigationMemory(), 10)
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["runs"], old["runs"])
+        self.assertEqual(saved["user_goals"]["totems_per_run"], 120)
+        self.assertEqual(saved["user_goals"]["custom"], "keep")
+        self.assertIn("caches", saved["user_goals"])
+        self.assertIn("zone_boundaries", saved["user_goals"])
+
     def test_verified_area_restores_an_edge_across_runs(self):
         first = BotMemory(self.path)
         navigation = NavigationMemory()

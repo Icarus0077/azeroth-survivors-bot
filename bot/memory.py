@@ -23,6 +23,22 @@ _MAP_SIZE = 161
 _MAX_AREAS_PER_ZONE = 8
 _MAX_MARKS = 64
 
+# Standing goals apply to every zone, even before a minimap is recognized.
+# These are preferences, separate from observations made during a run.
+_DEFAULT_USER_GOALS = {
+    "zones": "alle 13",
+    "targeting": "Versla één elite of baas tegelijk. Kies pas na een bevestigde kill het volgende doel.",
+    "combat_distance": ("Houd bij aanvallen afstand van de elite of baas. "
+                        "Blijf bewegen en ontwijk rode en oranje aanvallen."),
+    "totems_per_run": 100,
+    "totem_spacing_meters": 5,
+    "totem_status": ("Het aantal is een minimum per run en de afstand een richtwaarde. "
+                     "Het spel plaatst totems automatisch. Beide doelen zijn nog niet betrouwbaar meetbaar."),
+    "caches": "Zoek kisten en open ze zodra Gold ≥ cacheprijs en de route veilig is.",
+    "zone_boundaries": ("Blijf in elke zone binnen het speelveld. "
+                        "Vermijd randen en hoeken, ook tijdens gevechten en op weg naar kisten."),
+}
+
 
 def _anchor_text(terrain: np.ndarray) -> str:
     image = np.asarray(terrain, dtype=np.uint8)
@@ -212,6 +228,11 @@ class BotMemory:
             except (OSError, ValueError, json.JSONDecodeError) as exc:
                 # Preserve a damaged file for inspection instead of replacing it.
                 self.error = str(exc)
+        if not self.error:
+            goals = self.data.setdefault("user_goals", {})
+            if isinstance(goals, dict):
+                for key, value in _DEFAULT_USER_GOALS.items():
+                    goals.setdefault(key, value)
 
     @property
     def bound(self) -> bool:
