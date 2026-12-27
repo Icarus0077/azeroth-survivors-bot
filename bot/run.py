@@ -13,14 +13,14 @@ import mss
 
 from bot.buildings import detect_building
 from bot.boundary import BoundaryTracker, boundary_warning_count
-from bot.bosses import BossRoute
+from bot.bosses import BossRoute, ZONE_BOSSES
 from bot.cdp import CdpSession, DEFAULT_PROFILE
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
 from bot.game_clock import GameClock
-from bot.hazards import detect_orange_hazard
-from bot.minimap import CacheBudget, bank_turn, find_cache, map_heading, map_texture, map_translation
+from bot.hazards import detect_orange_hazard, escape_warning
+from bot.minimap import CacheBudget, bank_turn, find_lair, map_heading, map_texture, map_translation
 from bot.memory import BotMemory, defeat_cause
 from bot.mouse import click_client
 from bot.movement import Movement
@@ -30,6 +30,7 @@ from bot.vision import (Vision, canonical_spell, choose_card, choose_treasure,
                         hud_health_fraction, preferred_jewelry)
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
                         find_game_window, game_is_foreground, restore_from_assistant_window)
+from bot.zoneguide import Guide, decode
 
 
 def main() -> None:
@@ -59,6 +60,7 @@ def main() -> None:
     obstacle_tracker = ObstacleTracker()
     navigation = NavigationMemory()
     memory = BotMemory(args.artifacts.parent / "bot_memory.json")
+    guide = Guide.from_memory(memory.data)
     water_stall_tracker = WaterStallTracker()
     foe_focus = FoeFocus()
     boss_route = BossRoute()
@@ -86,6 +88,9 @@ def main() -> None:
     cache_budget = CacheBudget()
     last_cache_affordable: bool | None = None
     last_click = 0.0
+    last_guide_status = None
+    last_position = None
+    escape_until = float("-inf")
     outcome = "timeout"
     log("start", hwnd="background_brave" if isinstance(hwnd, CdpSession) else hwnd,
         directory=str(run_dir.resolve()))
@@ -133,6 +138,23 @@ def main() -> None:
                         raise
                     time.sleep(0.2)
                     continue
+                previous = guide.last
+                sample = guide.observe(decode(image), time.monotonic())
+                if sample:
+                    if sample.zone and boss_route.zone is None:
+                        boss_route.zone = sample.zone
+                        log("boss_route", event="zone", zone=sample.zone, boss=boss_route.current,
+                            number=boss_route.target_number, source="ZoneGuide")
+                    if previous is None or sample.totems != previous.totems:
+                        log("totems", estimated=sample.totems, goal=guide.goal,
+                            last_gap_m=sample.last_gap, spacing_goal_m=guide.spacing)
+                    if previous and sample.kills > previous.kills:
+                        log("foe_focus", event="slain", target=previous.kind, serial=previous.serial,
+                            confirmed_total=sample.kills, source="ZoneGuide")
+                    if sample.kind and (not previous or sample.serial != previous.serial):
+                        log("foe_focus", event="engaged", target=sample.kind, serial=sample.serial,
+                            source="ZoneGuide")
+                heading = map_heading(image)
                 water = detect_water(image)
                 orange = detect_orange_hazard(image)
                 if last_state == "playing":
@@ -153,8 +175,14 @@ def main() -> None:
                                  or movement.shore_direction is not None
                                  or building.inside or building.turn_away)):
                     fast_dodge_armed = False
+                    quick_now = time.monotonic()
+                    guard = navigation.avoid(heading, quick_now)
+                    if sample and heading:
+                        guard = guide.guard(sample, heading, quick_now, False) or guard
                     quick_result = movement.step(keyboard, False, water, None, building,
-                                                 orange=orange, health=last_health)
+                                                 orange=orange, health=last_health, heading=heading,
+                                                 avoidance=guard, guided=bool(sample),
+                                                 rear_blocked=guide.rear_blocked(sample, heading, navigation, quick_now))
                     last_movement_result = quick_result
                     log("orange_avoidance", action=quick_result, fast=True,
                         timer=None if not last_game_seconds else
@@ -171,12 +199,20 @@ def main() -> None:
                 fast_dodge_armed = True
                 observation = vision.observe(image)
                 if observation.state != "playing":
+                    last_position = None
                     previous_terrain = None
                     obstacle_tracker.stalled_frames = 0
                     water_stall_tracker.stalled_frames = 0
                     last_movement_result = None
                     movement.interrupt_cache_seek()
                 now = time.monotonic()
+                if observation.state == "playing" and bool(sample) != last_guide_status:
+                    if last_guide_status is None:
+                        print("ZoneGuide actief. De bot leest posities en schat de totemafstand." if sample else
+                              "ZoneGuide niet gezien. Alleen beeldherkenning, zonder kistposities en totemtelling.",
+                              flush=True)
+                    last_guide_status = bool(sample)
+                    log("zone_guide", active=bool(sample), zone=boss_route.zone)
                 if observation.health is not None:
                     last_health = observation.health
                 if observation.state == "playing" and observation.gold is not None and observation.cache_cost is not None:
@@ -188,10 +224,14 @@ def main() -> None:
                         last_cache_affordable = affordable
                 game_clock.update(observation.timer, now)
                 last_game_seconds = game_clock.seconds
-                boss_events = boss_route.update(
+                boss_events = boss_route.confirm_schedule(sample.bosses) if sample else ()
+                boss_events += boss_route.update(
                     lines=observation.lines, seconds=last_game_seconds,
                     bar_visible=observation.boss_active,
                     bar_name=observation.priority_name)
+                if observation.state == "victory" and boss_route.next_index == 4:
+                    # The result overlay can replace the last death banner.
+                    boss_events += boss_route.confirm_schedule(5)
                 for event in boss_events:
                     log("boss_route", event=event.kind, zone=boss_route.zone,
                         boss=event.boss, number=event.number, timer=observation.timer)
@@ -256,7 +296,10 @@ def main() -> None:
                                             if card.name != "UNKNOWN" and not card.is_new)
                     if now - last_click > 0.8:
                         card = (choose_card(observation.cards, last_health, known_spells,
-                                            observation.lines, game_seconds=last_game_seconds)
+                                            observation.lines, game_seconds=last_game_seconds,
+                                            needs_totems=guide.needs_totems(
+                                                last_game_seconds, ZONE_BOSSES[boss_route.zone][-1][0]*60
+                                                if boss_route.zone else 16*60))
                                 if observation.state == "level_up" else
                                 choose_treasure(observation.cards, observation.lines, known_items))
                         item = preferred_jewelry(card, observation.lines) if observation.state == "treasure" else None
@@ -293,21 +336,38 @@ def main() -> None:
                     time.sleep(.1)
                     continue
 
-                # Resolve an affordable chest before starting a new elite
-                # fight. A target already engaged remains locked until slain
-                # or lost, and a due boss still takes precedence.
-                cache = (find_cache(image) if cache_budget.affordable(now)
-                         and (last_health is None or last_health >= .4) else None)
-                prefer_cache = (cache is not None and now > movement.avoid_cache_until
-                                and not boss_route.due)
-                previous_foe = foe_focus.name
-                focus_event = foe_focus.update(
-                    visible=observation.boss_active, name=observation.priority_name,
-                    messages=(line.text for line in observation.lines if line.x < .6 and line.y > .7),
-                    now=now, allow_new=not prefer_cache)
-                if focus_event:
-                    log("foe_focus", event=focus_event, target=foe_focus.name or previous_foe,
-                        timer=observation.timer)
+                # Never re-use a stale bearing. Keep the identity through
+                # unreadable frames and through hazard or menu interruptions.
+                if escape_warning(observation.lines):
+                    if now >= escape_until:
+                        log("escape_warning", timer=observation.timer, zone=boss_route.zone,
+                            health=last_health)
+                    escape_until = now + 3
+                escape = now < escape_until
+                cache = None
+                if sample and heading and not escape:
+                    cache = guide.chest(sample, heading, now, cache_budget, last_health)
+                boss_visible = boss_route.visible(observation.boss_active, observation.priority_name)
+                if sample or (guide.last and guide.last.kind):
+                    focus_enemy = bool(guide.last.kind)
+                    searching = focus_enemy and (not sample or sample.target is None)
+                    # The schedule is a fallback for OCR-only play. A due
+                    # timer is never proof a different boss is alive.
+                    boss_due = False
+                else:
+                    previous_foe = foe_focus.name
+                    focus_event = foe_focus.update(
+                        visible=observation.boss_active and not boss_visible,
+                        name=observation.priority_name,
+                        messages=(line.text for line in observation.lines
+                                  if (line.x < .6 and line.y > .7) or .2 < line.y < .6),
+                        now=now, allow_new=not boss_route.due)
+                    if focus_event:
+                        log("foe_focus", event=focus_event, target=foe_focus.name or previous_foe,
+                            timer=observation.timer)
+                    boss_due = boss_route.due and not foe_focus.active
+                    focus_enemy = foe_focus.active or (boss_due and boss_visible)
+                    searching = foe_focus.searching
                 terrain = map_texture(image)
                 if not memory.bound:
                     loaded = memory.bind(boss_route.zone, terrain, navigation, now)
@@ -316,6 +376,9 @@ def main() -> None:
                         previous_terrain = terrain
                 translation = map_translation(previous_terrain, terrain)
                 displacement = None if translation is None else math.hypot(*translation)
+                if sample and last_position is not None:
+                    displacement = math.dist(sample.position, last_position)
+                last_position = sample.position if sample else None
                 previous_terrain = terrain
                 navigation.observe(translation)
                 if (navigation.missed_translations >= 2 and terrain is not None
@@ -329,7 +392,6 @@ def main() -> None:
                         log("memory_relocalized", **loaded)
                         previous_terrain = terrain
                         last_relocalize = now
-                heading = map_heading(image)
                 boundary = boundary_tracker.update(observation.lines, displacement,
                                                    movement.walked_forward,
                                                    escaping=(movement.boundary_phase == 4
@@ -341,6 +403,13 @@ def main() -> None:
                     log("boundary_warning", timer=observation.timer, zone=boss_route.zone,
                         count=boundary_count,
                         displacement=None if displacement is None else round(displacement, 1))
+                    saved = navigation.remember(heading, movement.boundary_turn, now, boundary=True)
+                    if sample:
+                        guide.terrain.remember(heading, movement.boundary_turn, now, boundary=True)
+                    persisted = memory.save_navigation(navigation, now) if saved else False
+                    log("navigation_mark", timer=observation.timer, terrain="boundary",
+                        saved=saved, persisted=persisted,
+                        x=round(navigation.x, 1), y=round(navigation.y, 1))
                 inland = None if building.inside else bank_turn(image)
                 obstacle_stall = obstacle_tracker.update(
                     displacement, movement.walked_forward,
@@ -361,6 +430,8 @@ def main() -> None:
                     # obstacle detour. The collision still belongs in memory.
                     obstacle_turn = orange.safer_turn() if orange.risk else movement.obstacle_turn
                     saved = navigation.remember(heading, obstacle_turn, now)
+                    if sample:
+                        guide.terrain.remember(heading, obstacle_turn, now)
                     persisted = memory.save_navigation(navigation, now) if saved else False
                     log("navigation_mark", timer=observation.timer, terrain="obstacle",
                         saved=saved, persisted=persisted,
@@ -369,16 +440,29 @@ def main() -> None:
                     log("bank_stall", timer=observation.timer, zone=boss_route.zone,
                         displacement=round(displacement, 1))
                 avoidance = navigation.avoid(heading, now)
+                course = None
+                if sample and heading:
+                    avoidance = guide.guard(sample, heading, now,
+                                            not escape and bool(cache or sample.target)) or avoidance
+                    course = guide.course(sample, heading, now,
+                                          movement.retreating or (last_health is not None and last_health < .72),
+                                          escape=escape)
+                lair = None
+                if not guide.last and not focus_enemy and not boss_due and not movement.retreating:
+                    # Without ZoneGuide the red flag can guide exploration,
+                    # but must never trigger the cache wallet/collection path.
+                    lair = find_lair(image)
                 blocked_turn = (navigation.turn_away(heading, now)
                                 if avoidance is None else None)
                 # The Gold >= cache rule is identical in every zone. Terrain,
                 # danger and boss branches still decide when pursuit is safe.
                 was_inside = movement.inside
                 movement_result = movement.step(keyboard, boundary, water, cache, building, inland, terrain,
-                                                focus_enemy=(foe_focus.active and not boss_route.due)
-                                                or boss_route.visible(observation.boss_active, observation.priority_name),
-                                                boss_due=boss_route.due,
-                                                boss_visible=boss_route.visible(observation.boss_active, observation.priority_name),
+                                                focus_enemy=focus_enemy,
+                                                boss_due=boss_due or searching,
+                                                boss_visible=boss_visible and not searching,
+                                                course=course, lair=lair, guided=bool(sample), escape=escape,
+                                                rear_blocked=guide.rear_blocked(sample, heading, navigation, now),
                                                 orange=orange,
                                                 health=last_health,
                                                 obstacle_stall=obstacle_stall,
@@ -409,13 +493,6 @@ def main() -> None:
                     log("boundary_recovery", action=movement_result, timer=observation.timer,
                         health=observation.health, zone=boss_route.zone,
                         attempt=movement.boundary_attempts)
-                    if movement_result == "boundary_backtrack":
-                        saved = navigation.remember(heading, movement.boundary_turn, now,
-                                                    boundary=True)
-                        persisted = memory.save_navigation(navigation, now) if saved else False
-                        log("navigation_mark", timer=observation.timer, terrain="boundary",
-                            saved=saved, persisted=persisted,
-                            x=round(navigation.x, 1), y=round(navigation.y, 1))
                 if movement_result.startswith("memory_avoid_"):
                     log("memory_avoidance", action=movement_result, timer=observation.timer,
                         zone=boss_route.zone,
@@ -425,18 +502,20 @@ def main() -> None:
                     log("obstacle_recovery", action=movement_result, timer=observation.timer,
                         zone=boss_route.zone, attempt=movement.obstacle_attempts,
                         remembered=bool(blocked_turn and not obstacle_stall))
-                    if movement_result == "obstacle_backtrack":
-                        saved = navigation.remember(heading, movement.obstacle_turn, now)
-                        persisted = memory.save_navigation(navigation, now) if saved else False
-                        log("navigation_mark", timer=observation.timer, terrain="obstacle",
-                            saved=saved, persisted=persisted,
-                            x=round(navigation.x, 1), y=round(navigation.y, 1))
                 if movement_result == "bank_retrace":
                     log("bank_retrace", timer=observation.timer, zone=boss_route.zone,
                         displacement=None if displacement is None else round(displacement, 1))
                 if movement_result == "boss_search":
-                    log("boss_search", timer=observation.timer, boss=boss_route.target,
-                        number=boss_route.target_number, seen=boss_route.seen)
+                    if searching:
+                        log("foe_search", timer=observation.timer,
+                            target=guide.last.kind if guide.last else foe_focus.name)
+                    else:
+                        log("boss_search", timer=observation.timer, boss=boss_route.target,
+                            number=boss_route.target_number, seen=boss_route.seen)
+                if sample and movement_result in ("foe_range", "critical_retreat_range", "totem_spacing"):
+                    log("steering", action=movement_result, target=sample.kind, serial=sample.serial,
+                        distance_m=round(math.hypot(*sample.target), 2) if sample.target else None,
+                        cooldown=sample.cooldown, health=last_health)
                 if movement_result in ("water_avoidance", "water_retrace", "shore_climb"):
                     log(movement_result, timer=observation.timer, health=observation.health,
                         surrounded=water.surrounded,
@@ -463,6 +542,8 @@ def main() -> None:
                         forward=round(cache.forward, 1), right=round(cache.right, 1),
                         gold=cache_budget.gold, cost=cache_budget.cost)
                 if movement_result in ("cache_stuck", "cache_detour") and cache is not None:
+                    if movement_result == "cache_stuck" and sample:
+                        guide.blocked_chest(sample, now)
                     log(movement_result, distance=round(cache.distance, 1),
                         forward=round(cache.forward, 1), right=round(cache.right, 1),
                         gold=cache_budget.gold, cost=cache_budget.cost)

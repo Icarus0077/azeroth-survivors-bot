@@ -1,4 +1,4 @@
-"""Locate caches and river banks on the fixed north-up minimap."""
+"""Locate the guardian flag and river banks on the fixed north-up minimap."""
 
 from __future__ import annotations
 
@@ -38,7 +38,8 @@ class CacheBudget:
         self.seen_at = float("-inf")
 
 
-def find_cache(image: Image.Image) -> CacheBearing | None:
+def find_lair(image: Image.Image) -> CacheBearing | None:
+    """The red flag marks a guardian. It is not evidence of a cache."""
     rgb = np.asarray(image.convert("RGB"))
     height, width = rgb.shape[:2]
     sx, sy = width / 1727, height / 1371
@@ -50,7 +51,7 @@ def find_cache(image: Image.Image) -> CacheBearing | None:
     mask = ((red > 100) & (red > green * 1.5) & (red > blue * 1.5) & (green < 120)).astype(np.uint8)
     mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))
     count, _, stats, centers = cv2.connectedComponentsWithStats(mask)
-    caches: list[tuple[float, float, float]] = []
+    flags: list[tuple[float, float, float]] = []
     for i in range(1, count):
         _, _, box_w, box_h, area = stats[i]
         cx, cy = centers[i] + (x0, y0)
@@ -58,10 +59,10 @@ def find_cache(image: Image.Image) -> CacheBearing | None:
         distance = math.hypot(dx / sx, dy / sy)
         if (8 < area / (sx * sy) < 500 and 14 < box_w / sx < 24 and 14 < box_h / sy < 24
                 and 8 < distance < 105):
-            caches.append((distance, dx / sx, dy / sy))
-    if not caches:
+            flags.append((distance, dx / sx, dy / sy))
+    if not flags:
         return None
-    distance, dx, dy = min(caches)
+    distance, dx, dy = min(flags)
     heading = _heading(rgb, sx, sy)
     if heading is None:
         return None

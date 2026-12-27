@@ -33,7 +33,7 @@ _DEFAULT_USER_GOALS = {
     "totems_per_run": 100,
     "totem_spacing_meters": 5,
     "totem_status": ("Het aantal is een minimum per run en de afstand een richtwaarde. "
-                     "Het spel plaatst totems automatisch. Beide doelen zijn nog niet betrouwbaar meetbaar."),
+                     "Het spel plaatst totems automatisch. ZoneGuide schat het aantal en de afstand."),
     "caches": "Zoek kisten en open ze zodra Gold ≥ cacheprijs en de route veilig is.",
     "zone_boundaries": ("Blijf in elke zone binnen het speelveld. "
                         "Vermijd randen en hoeken, ook tijdens gevechten en op weg naar kisten."),
@@ -129,6 +129,9 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     bosses_defeated: list[str] = []
     cause: dict[str, str] | None = None
     errors: list[str] = []
+    totems = None
+    gaps = []
+    confirmed_kills = 0
     with log_path.open(encoding="utf-8") as source:
         for line in source:
             try:
@@ -141,6 +144,14 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
             if not isinstance(kind, str):
                 continue
             counts[kind] = counts.get(kind, 0) + 1
+            if kind == "totems" and type(record.get("estimated")) is int:
+                totems = {key: record.get(key) for key in ("estimated", "goal", "spacing_goal_m")}
+                if isinstance(record.get("last_gap_m"), (int, float)):
+                    gaps.append(record["last_gap_m"])
+            if kind == "foe_focus" and record.get("event") == "slain":
+                confirmed_kills += 1
+                if type(record.get("confirmed_total")) is int:
+                    confirmed_kills = max(confirmed_kills, record["confirmed_total"])
             if zone is None and isinstance(record.get("zone"), str):
                 zone = record["zone"]
             if kind == "boss_route" and record.get("event") in ("defeated", "defeated_again"):
@@ -179,6 +190,9 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     if outcome == "defeat" and cause is None and cause_override is not None:
         cause = {"attack": cause_override[0], "enemy": cause_override[1]}
     issues: list[str] = []
+    if totems:
+        totems["sampled_gaps"] = len(gaps)
+        totems["mean_gap_m"] = round(sum(gaps)/len(gaps), 2) if gaps else None
     if boundary_warnings >= 2:
         issues.append(f"Zonegrens {boundary_warnings} keer geraakt.")
     if obstacle_stalls >= 2:
@@ -196,6 +210,7 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     if errors:
         issues.append("De besturing meldde een fout; zie de foutmelding in de runlog.")
     return {"run": log_path.parent.name, "zone": zone, "outcome": outcome,
+            "totems": totems, "confirmed_focus_kills": confirmed_kills,
             "game_seconds": game_seconds, "elapsed_seconds": round(elapsed, 1),
             "boundary_warnings": boundary_warnings, "obstacle_stalls": obstacle_stalls,
             "cache_opened": cache_opened, "cache_stuck": counts.get("cache_stuck", 0),
@@ -231,6 +246,10 @@ class BotMemory:
         if not self.error:
             goals = self.data.setdefault("user_goals", {})
             if isinstance(goals, dict):
+                if goals.get("totem_status") == (
+                        "Het aantal is een minimum per run en de afstand een richtwaarde. "
+                        "Het spel plaatst totems automatisch. Beide doelen zijn nog niet betrouwbaar meetbaar."):
+                    goals["totem_status"] = _DEFAULT_USER_GOALS["totem_status"]
                 for key, value in _DEFAULT_USER_GOALS.items():
                     goals.setdefault(key, value)
 

@@ -1,0 +1,87 @@
+"""Replay a synthetic solo run through the normal controller, without opening Brave."""
+
+from contextlib import ExitStack, redirect_stdout
+from dataclasses import replace
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+
+from bot import run
+from bot.bosses import ZONE_BOSSES
+from bot.buildings import BuildingEstimate
+from bot.hazards import OrangeHazard
+from bot.movement import Movement
+from bot.terrain import WaterEstimate
+from bot.vision import Observation, TextLine
+from bot.zoneguide import Reading
+
+
+class SoloRunTests(unittest.TestCase):
+    def test_enter_to_armory_per_zone(self):
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                self.replay(Path(root), zone)
+
+    def replay(self, root, zone):
+        base = Reading(zone, None, 0, 0, 0, None, (10, 0), (0, 0), 0,
+                       None, None, None, 4, None, 0)
+        elite = replace(base, kind="elite", target=(3, 0), serial=1)
+        playing = Observation("playing", (), (), 1, "00:02", False, gold=20, cache_cost=20)
+        samples = [base, base, elite, None, replace(elite, target=(12, 0))]
+        observations = [replace(playing, state="ready"), replace(playing, gold=19),
+                        playing, playing, playing]
+        for i in range(1, 6):
+            samples.append(replace(base, kind="boss" if i < 5 else "finalBoss", target=(12, 0),
+                                   serial=i+1, kills=i, bosses=i-1))
+            observations.append(playing)
+            samples.append(replace(base, serial=i+1, kills=i+1, bosses=i, totems=i*20, last_gap=5))
+            observations.append(playing)
+            if i == 1:
+                samples.append(None)
+                observations.append(replace(playing, state="treasure",
+                                            lines=(TextLine("Battleground Cache", .5, .28, 1),)))
+        observations.append(replace(playing, state="victory"))
+        samples.append(None)
+        frames = [replace(s, tick=i, position=(i, 0)) if s else None
+                  for i, s in enumerate(samples)]
+        keyboard, vision, equipment, picture = MagicMock(), Mock(), Mock(), Mock()
+        keyboard.__enter__.return_value.stop_requested.return_value = False
+        vision.observe.side_effect = observations
+        with ExitStack() as stack:
+            stack.enter_context(redirect_stdout(io.StringIO()))
+            stack.enter_context(patch.object(sys, "argv", ["bot.run", "--artifacts", str(root / "runs")]))
+            stack.enter_context(patch.object(run.mss, "MSS", MagicMock()))
+            stack.enter_context(patch.object(run.time, "sleep"))
+            stack.enter_context(patch.object(Movement, "_wait", return_value=None))
+            stack.enter_context(patch.multiple(
+                run, enable_dpi_awareness=Mock(), activate_game_window=Mock(),
+                game_is_foreground=Mock(return_value=True), find_game_window=Mock(return_value=1),
+                GameKeyboard=Mock(return_value=keyboard), Vision=Mock(return_value=vision),
+                capture_client=Mock(return_value=picture), decode=Mock(side_effect=frames),
+                detect_water=Mock(return_value=WaterEstimate(False, 0, 0, 0, 0)),
+                detect_orange_hazard=Mock(return_value=OrangeHazard()),
+                detect_building=Mock(return_value=BuildingEstimate()),
+                hud_health_fraction=Mock(return_value=1), map_heading=Mock(return_value=(1, 0)),
+                map_texture=Mock(return_value=None), bank_turn=Mock(return_value=None),
+                equip_after_run=equipment))
+            run.main()
+        equipment.assert_called_once()
+        path = next(root.glob("runs/*/summary.json"))
+        report = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(report["zone"], zone)
+        self.assertEqual(report["bosses_defeated"], [boss for _, boss in ZONE_BOSSES[zone]])
+        self.assertEqual(report["confirmed_focus_kills"], 6)
+        self.assertEqual(report["cache_opened"], 1)
+        self.assertEqual(report["totems"]["estimated"], 100)
+        self.assertEqual(report["outcome"], "victory")
+        events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+        seeks = [e for e in events if e["kind"] == "cache_seek"]
+        self.assertTrue(seeks)
+        self.assertTrue(all(e["gold"] == 20 for e in seeks))
+        self.assertIn("foe_search", [e["kind"] for e in events])
+        self.assertEqual([e["serial"] for e in events if e["kind"] == "foe_focus"
+                          and e["event"] == "engaged"], [1, 2, 3, 4, 5, 6])

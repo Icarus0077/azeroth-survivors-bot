@@ -8,6 +8,15 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from bot.vision import TextLine
+
+
+def escape_warning(lines: tuple[TextLine, ...]) -> bool:
+    """Only react to an active centre banner. Chat retains old instructions."""
+    text = " ".join(line.text.casefold() for line in lines if .23 < line.x < .77 and .24 < line.y < .50)
+    return any(phrase in text for phrase in
+               ("tether drains", "break the tether", "get away", "move away", "run away", "move out of"))
+
 
 @dataclass(frozen=True)
 class OrangeHazard:
@@ -65,7 +74,20 @@ def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
         near_left = max(near_left, ring_left)
         near_right = max(near_right, ring_right)
         underfoot = max(underfoot, .35)
-    risk = (underfoot >= .27 or near_left >= .55 or near_right >= .55
+    # A red arc can be partially hidden by the pack ahead. Require a wide,
+    # connected curve below the banner, excluding small sparks and narrow rays.
+    arc = cv2.morphologyEx(red_warning[277:400,308:556].astype(np.uint8),
+                           cv2.MORPH_OPEN, np.ones((4, 4), np.uint8))
+    _, _, stats, centres = cv2.connectedComponentsWithStats(arc)
+    arc_ahead = False
+    for (_, _, span, depth, area), (x, _) in zip(stats[1:], centres[1:]):
+        if span >= 40 and depth >= 28 and 400 <= area < .62 * span * depth:
+            arc_ahead = True
+            if x < arc.shape[1]/2:
+                left = max(left, .5)
+            else:
+                right = max(right, .5)
+    risk = (arc_ahead or underfoot >= .27 or near_left >= .55 or near_right >= .55
             or ahead_red >= .16
             or (underfoot >= .12 and max(near_left, near_right) >= .26)
             or (left >= .25 and near_left >= .08)

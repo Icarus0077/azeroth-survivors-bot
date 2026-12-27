@@ -6,11 +6,12 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from bot.buildings import BuildingEstimate
-from bot.hazards import OrangeHazard, detect_orange_hazard
+from bot.hazards import OrangeHazard, detect_orange_hazard, escape_warning
 from bot.keyboard import VK
 from bot.minimap import CacheBearing
 from bot.movement import Movement
 from bot.terrain import WaterEstimate
+from bot.vision import TextLine
 
 
 class OrangeVisionTests(unittest.TestCase):
@@ -59,6 +60,19 @@ class OrangeVisionTests(unittest.TestCase):
             hazard = detect_orange_hazard(self.image)
             self.assertTrue(hazard.risk, color)
             self.assertTrue(hazard.ring, color)
+
+    def test_partial_red_arc_ahead_on_the_right(self):
+        ImageDraw.Draw(self.image).arc((386, 235, 540, 354), 0, 85,
+                                       fill=(230, 15, 5), width=11)
+        hazard = detect_orange_hazard(self.image)
+        self.assertTrue(hazard.risk)
+        self.assertEqual(hazard.safer_turn(), "A")
+
+    def test_tether_banner_only_while_active(self):
+        text = "Zevrim Thornhoof's tether drains you! Get away to"
+        self.assertTrue(escape_warning((TextLine(text, .5, .35, 1),
+                                        TextLine("break it!", .5, .37, 1))))
+        self.assertFalse(escape_warning((TextLine(text, .15, .86, 1),)))
 
     def test_filled_red_attack_is_avoided_on_clear_side(self):
         width, height = self.image.size

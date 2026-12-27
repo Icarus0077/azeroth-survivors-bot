@@ -13,14 +13,17 @@ from bot.vision import TextLine, priority_foe_name
 
 
 class FoeFocusTests(unittest.TestCase):
-    def test_one_foe_stays_selected_until_its_bar_has_been_missing(self):
+    def test_one_foe_stays_selected_even_after_its_bar_has_been_missing(self):
         focus = FoeFocus()
         self.assertEqual(focus.update(visible=True, name="Rumbling Exile", messages=(), now=0), "engaged")
         self.assertIsNone(focus.update(visible=False, name=None, messages=(), now=2))
         self.assertIsNone(focus.update(visible=True, name="Witherbark Headhunter", messages=(), now=3))
         self.assertEqual(focus.name, "Rumbling Exile")
-        self.assertEqual(focus.update(visible=True, name="Witherbark Headhunter", messages=(), now=7), "next")
-        self.assertEqual(focus.name, "Witherbark Headhunter")
+        self.assertEqual(focus.update(visible=True, name="Witherbark Headhunter", messages=(), now=7), "searching")
+        self.assertEqual(focus.name, "Rumbling Exile")
+        self.assertEqual(focus.update(visible=True, name="Witherbark Headhunter",
+                                      messages=("Rumbling Exile is defeated!",), now=8), "slain")
+        self.assertFalse(focus.active)
 
     def test_slain_notice_releases_foe_but_stale_notice_does_not(self):
         focus = FoeFocus()
@@ -32,11 +35,13 @@ class FoeFocusTests(unittest.TestCase):
         self.assertEqual(focus.update(visible=False, name=None, messages=slain, now=3), "slain")
         self.assertFalse(focus.active)
 
-    def test_missing_bar_eventually_releases_foe(self):
+    def test_missing_bar_starts_search_until_reacquired(self):
         focus = FoeFocus()
         focus.update(visible=True, name="Rumbling Exile", messages=(), now=0)
-        self.assertEqual(focus.update(visible=False, name=None, messages=(), now=7), "lost")
-        self.assertFalse(focus.active)
+        self.assertEqual(focus.update(visible=False, name=None, messages=(), now=7), "searching")
+        self.assertIsNone(focus.update(visible=False, name=None, messages=(), now=29))
+        self.assertEqual(focus.update(visible=True, name="Rumbling Exile", messages=(), now=30), "reacquired")
+        self.assertTrue(focus.active)
 
     def test_finishes_current_elite_then_leaves_next_one_for_a_cache(self):
         focus = FoeFocus()
@@ -54,14 +59,14 @@ class FoeFocusTests(unittest.TestCase):
         self.assertEqual(focus.update(visible=True, name="Warpwood Treant", messages=(),
                                       now=5, allow_new=True), "engaged")
 
-    def test_stale_elite_bar_yields_to_an_affordable_cache(self):
+    def test_affordable_cache_does_not_break_a_named_lock(self):
         focus = FoeFocus()
         focus.update(visible=True, name="Gordunni Brute", messages=(), now=0)
         self.assertIsNone(focus.update(visible=True, name="Warpwood Treant", messages=(),
                                        now=3, allow_new=False))
         self.assertEqual(focus.update(visible=True, name="Warpwood Treant", messages=(),
-                                      now=7, allow_new=False), "cache")
-        self.assertFalse(focus.active)
+                                      now=7, allow_new=False), "searching")
+        self.assertEqual(focus.name, "Gordunni Brute")
 
     def test_name_comes_from_health_bar_not_chat_or_timer(self):
         lines = (TextLine("07:49", .5, .10, 1),

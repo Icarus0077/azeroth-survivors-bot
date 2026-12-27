@@ -13,6 +13,8 @@ if errorlevel 1 (
   exit /b 1
 )
 echo Brave staat klaar. Nu start de Python-bewaker.
+".venv\Scripts\python.exe" addon\build.py
+if not errorlevel 1 echo Voor kistposities en totemmetingen installeer je ZoneGuide.zip eenmalig via Options / AddOns.
 echo Controleer je huidige save. Importeer die indien nodig via Options / Saves / Import Save.
 echo Kies daarna Shaman, Normal en een zone en klik op Enter.
 echo Je kunt tijdens de run andere vensters gebruiken; laat Brave open.

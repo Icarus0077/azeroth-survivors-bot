@@ -1,0 +1,174 @@
+"""Shared combat and collection policy for every normal solo zone."""
+
+from dataclasses import replace
+import json
+import math
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image
+
+from bot.bosses import BossRoute, ZONE_BOSSES
+from bot.hazards import OrangeHazard
+from bot.keyboard import VK
+from bot.memory import diagnose_run
+from bot.minimap import CacheBudget
+from bot.movement import Movement
+from bot.obstacles import Avoidance
+from bot.terrain import WaterEstimate
+from bot.vision import Card, PREFERRED_SPELLS, TextLine, choose_card
+from bot.zoneguide import Guide, Reading, ZONES, decode, relative
+
+
+EAST = (1, 0)
+NORTH = (0, -1)
+DRY = WaterEstimate(False, 0, 0, 0, 0)
+SAMPLE = Reading("Feralas", None, 0, 0, 0, None, (9, 0), (0, 0), 0,
+                 None, None, None, 11, (0, 17), 3)
+
+
+class SharedRulesTests(unittest.TestCase):
+    def test_in_every_zone_confirm_five_ordered_kills_and_resume_affordable_chest(self):
+        self.assertEqual(len(ZONES[1:]), 13)
+        self.assertEqual(set(ZONES[1:]), set(ZONE_BOSSES))
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                guide = Guide()
+                schedule = BossRoute(zone=zone)
+                sample = replace(SAMPLE, zone=zone)
+                budget = CacheBudget(19, 20, 0)
+                self.assertIsNone(guide.chest(sample, EAST, 1, budget, 1))
+                budget.observe(20, 20, 1)
+                self.assertIsNone(guide.chest(sample, EAST, 2, budget, .5))
+                for i, (_, name) in enumerate(ZONE_BOSSES[zone], 1):
+                    fight = replace(sample, kind="boss" if i < 5 else "finalBoss",
+                                    target=(12, 0), serial=i)
+                    self.assertIsNone(guide.chest(fight, EAST, 2, budget, 1))
+                    self.assertEqual(guide.course(fight, EAST, 2).forward, 0)
+                    self.assertEqual(schedule.confirm_schedule(i)[0].boss, name)
+                    self.assertEqual(schedule.confirm_schedule(i), ())
+                    self.assertEqual(guide.chest(sample, EAST, 3, budget, 1).forward, 9)
+                budget.invalidate()
+                self.assertIsNone(guide.chest(sample, EAST, 4, budget, 1))
+                self.assertIsNone(schedule.current)
+
+    def test_world_bearing_when_facing_north(self):
+        self.assertEqual(relative(EAST, NORTH).right, 1)
+        self.assertEqual(relative(NORTH, EAST).right, -1)
+
+    def test_blocked_or_failed_cache_yields_to_another_then_resumes(self):
+        guide = Guide()
+        wallet = CacheBudget(50, 20, 10)
+        guide.blocked_chest(SAMPLE, 1)
+        self.assertEqual(guide.chest(SAMPLE, EAST, 11, wallet, .9).right, 17)
+        self.assertEqual(guide.chest(SAMPLE, EAST, 22, wallet, .9).forward, 9)
+        guide.terrain.remember(EAST, "A", 22, boundary=True)
+        self.assertEqual(guide.chest(SAMPLE, EAST, 23, wallet, .9).right, 17)
+
+    def test_stale_frame_loses_position_but_not_target(self):
+        guide = Guide()
+        foe = replace(SAMPLE, serial=9, kind="elite", target=(2, 0))
+        self.assertEqual(guide.observe(foe, 10), foe)
+        self.assertIsNone(guide.observe(None, 11))
+        self.assertIsNone(guide.observe(foe, 12))
+        self.assertEqual(guide.last.serial, 9)
+        self.assertEqual(guide.observe(replace(foe, tick=4), 13).serial, 9)
+        self.assertIsNone(decode(Image.new("RGB", (1727, 1371))))
+
+    def test_steers_away_at_melee_range_and_uses_a_larger_arc_while_hurt(self):
+        guide = Guide()
+        for kind in ("guardian", "elite", "boss", "finalBoss"):
+            foe = replace(SAMPLE, kind=kind, target=(4, 0))
+            self.assertLess(guide.course(foe, EAST, 2).forward, 0)
+            foe = replace(foe, target=(14, 0))
+            self.assertLess(guide.course(foe, EAST, 2, retreating=True).forward, 0)
+            self.assertGreater(guide.course(foe, EAST, 2).forward, 0)
+            self.assertGreater(guide.course(replace(foe, target=(26, 0)), EAST, 2).forward, .9)
+
+    def test_edge_behind_the_player_changes_close_retreat_to_side_step(self):
+        guide = Guide()
+        guide.terrain.remember((-1, 0), "D", 1, boundary=True)
+        course = guide.course(replace(SAMPLE, kind="boss", target=(2, 0)), EAST, 2)
+        self.assertEqual(course.forward, 0)
+        self.assertEqual(abs(course.right), 1)
+
+    def test_tether_overrides_approach_even_beyond_normal_spell_range(self):
+        guide = Guide()
+        foe = replace(SAMPLE, kind="boss", target=(24, 0))
+        self.assertGreater(guide.course(foe, EAST, 1).forward, 0)
+        self.assertLess(guide.course(foe, EAST, 1, escape=True).forward, 0)
+        self.assertLessEqual(guide.course(foe, EAST, 1, retreating=True).forward, 0)
+        movement = Movement(1)
+        with patch.object(movement, "_wait", return_value=None):
+            self.assertEqual(movement.step(Mock(), False, DRY, relative(EAST, EAST),
+                                           focus_enemy=True, escape=True), "attack_escape")
+
+    def test_obstacle_near_boundary_cannot_erase_the_edge(self):
+        guide = Guide()
+        guide.terrain.remember(NORTH, "D", 10, boundary=True)
+        guide.terrain.remember(NORTH, "D", 11)
+        self.assertTrue(guide.terrain.avoid(NORTH, 620).boundary)
+
+    def test_edge_during_fast_dodge_never_holds_forward_into_corner(self):
+        movement, keyboard = Movement(1), Mock()
+        edge = Avoidance((-1, 0), True, "D")
+        movement.walked_forward = True
+        with patch.object(movement, "_wait", return_value=None):
+            action = movement.step(keyboard, False, DRY, None, heading=EAST,
+                                   avoidance=edge, orange=OrangeHazard(True, underfoot=.6),
+                                   focus_enemy=True, course=relative(EAST, EAST))
+        self.assertEqual(action, "orange_inland")
+        keyboard.hold.assert_any_call(VK["S"])
+        self.assertNotIn(VK["W"], [c.args[0] for c in keyboard.hold.call_args_list])
+
+    def test_wide_roam_returns_toward_origin_and_known_corner_beats_pursuit(self):
+        guide = Guide()
+        far = replace(SAMPLE, position=(45, 0))
+        self.assertEqual(guide.guard(far, EAST, 10, False).heading, (-1, 0))
+        self.assertIsNone(guide.guard(far, (-1, 0), 10, False))
+        guide.terrain.remember(EAST, "D", 10, boundary=True)
+        guide.terrain.remember(NORTH, "A", 10, boundary=True)
+        guard = guide.guard(far, (.707, -.707), 12, True)
+        self.assertTrue(guard.boundary)
+        self.assertLess(guard.heading[0], 0)
+        self.assertGreater(guard.heading[1], 0)
+
+    def test_goal_and_spacing_come_from_saved_preferences(self):
+        guide = Guide.from_memory({"user_goals": {"totems_per_run": 123, "totem_spacing_meters": 7}})
+        sample = replace(SAMPLE, totems=100, last_totem=(-6, 0), last_gap=12, cooldown=.6)
+        guide.observe(sample, 10)
+        self.assertTrue(guide.needs_totems(930, 960))
+        self.assertGreater(guide.course(sample, EAST, 10).forward, 0)
+        self.assertEqual(Guide().course(sample, EAST, 10).forward, 0)
+        guide.observe(replace(sample, totems=123, tick=4), 11)
+        self.assertFalse(guide.needs_totems(940, 960))
+        self.assertIsNone(guide.course(replace(sample, cooldown=6), EAST, 11))
+        self.assertEqual(Guide.from_memory({"user_goals": {"totems_per_run": -1,
+                                                             "totem_spacing_meters": math.nan}}).goal, 100)
+
+    def test_early_cooldown_when_behind_does_not_override_healing(self):
+        magma = Card(1, "Magma Totem", "COMMON", False, .28, .54)
+        frost = Card(2, "Frost Shock", "LEGENDARY", False, .5, .54)
+        heal = Card(3, "Healing Wave", "COMMON", False, .72, .54)
+        lines = (TextLine("Rank 8 -10% cooldown", .28, .61, 1),
+                 TextLine("Rank 8 +5% damage", .5, .61, 1),
+                 TextLine("Rank 8 -4% cooldown", .72, .61, 1))
+        build = set(PREFERRED_SPELLS)
+        self.assertEqual(choose_card((magma, frost), 1, build, lines, 60, needs_totems=True), magma)
+        self.assertEqual(choose_card((magma, frost, heal), 1, build, lines, 60, needs_totems=True), heal)
+
+    def test_report_distinguishes_unmeasured_from_zero(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "events.jsonl"
+            path.write_text("{}\n", encoding="utf-8")
+            self.assertIsNone(diagnose_run(path)["totems"])
+            events = [{"kind": "totems", "estimated": n, "goal": 100, "spacing_goal_m": 5,
+                       "last_gap_m": gap} for n,gap in [(0,None),(2,4.5),(3,5.5)]]
+            events.append({"kind":"foe_focus", "event":"slain", "confirmed_total":4})
+            path.write_text("\n".join(map(json.dumps, events)), encoding="utf-8")
+            report = diagnose_run(path)
+            self.assertEqual(report["confirmed_focus_kills"], 4)
+            self.assertEqual(report["totems"]["estimated"], 3)
+            self.assertEqual(report["totems"]["mean_gap_m"], 5)

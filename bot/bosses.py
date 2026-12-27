@@ -131,6 +131,17 @@ class BossRoute:
             return False
         return self.seconds >= ZONE_BOSSES[self.zone][self.next_index][0] * 60
 
+    def confirm_schedule(self, cleared: int) -> tuple[BossEvent, ...]:
+        """Recover missed defeat banners from the consecutive dead schedule entries."""
+        events = []
+        if self.zone and self.next_index < cleared <= 5:
+            while self.next_index < cleared:
+                events.append(BossEvent("defeated", self.current, self.next_index + 1))
+                self.last_defeat_seconds[self.next_index] = self.seconds
+                self.next_index += 1
+            self.seen = self.due_announced = False
+        return tuple(events)
+
     def update(self, *, lines: tuple[TextLine, ...], seconds: int,
                bar_visible: bool, bar_name: str | None) -> tuple[BossEvent, ...]:
         self.seconds = max(self.seconds, seconds)

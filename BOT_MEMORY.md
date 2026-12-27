@@ -9,10 +9,16 @@ De regels voor gevechten, totems, kisten en zonegrenzen gelden in alle 13 zones.
 - Houd tijdens aanvallen afstand van de elite of baas. Blijf bewegen, ontwijk rode en oranje aanvallen en houd hetzelfde doel vast.
 - Zoek kisten en open ze zodra `Gold ≥ cacheprijs` en de route veilig is. Hervat het zoeken na het gevecht of de omleiding.
 - Blijf in **elke zone** binnen het speelveld. Vermijd randen en hoeken, ook tijdens het ontwijken, achtervolgen en ophalen van kisten. Loop om water, huizen, hekken, bomen, bergen en muren heen.
-- Streef naar **minstens 100 totems in totaal per run**, onderweg ongeveer **één per 5 meter**. Het spel plaatst totems automatisch. De bot kan het aantal en de afstand nog niet betrouwbaar meten of afdwingen.
+- Streef naar **minstens 100 totems in totaal per run**, onderweg ongeveer **één per 5 meter**. Het spel plaatst totems automatisch. ZoneGuide schat het aantal uit actieve totems en cooldowns en meet de afstand tussen waargenomen plaatsingen. De bot stuurt bij en kiest kortere cooldowns als hij achterloopt. Veiligheid en genezing gaan voor.
 - Kies Magma Totem, Healing Wave, Frost Shock en daarna Searing Totem. Geef Healing Wave en kortere cooldown voor genezing prioriteit. Sla Lightning Bolt over wanneer de voorkeursvaardigheden beschikbaar zijn. Kies extra doelwitten, gebied en totemduur.
 - Uitrusting: Dragonslayer Ring en Quick Strike Ring, anders Blooddrinkers Band. Blackhand's Breath en Star of Mystaria of Talisman of Ephemeral Power. Magma Legendary amulet of Eye of Hakkar. Trek gevonden betere gewone en Legendary-uitrusting aan wanneer de run eindigt.
 - Heroic en een Windows-app met start- en stopknoppen zijn wensen voor een latere versie.
+
+## Spelgegevens voor alle zones
+
+De uitbreiding [ZoneGuide](addon/ZoneGuide/ZoneGuide.lua) hoort bij het aparte Brave-profiel. De starter maakt `artifacts/ZoneGuide.zip` voor installatie via **Options → AddOns**. Kijk in de log naar `zone_guide` met `active` op `true`. Alleen dan zijn kistposities, vijandposities en de totemschatting beschikbaar. Een rode minimapvlag wijst naar een bewaker. Bij ontbrekende metingen blijft `totems` in het verslag leeg. Gebruik altijd de nieuwste diagnose en vermeld of een resultaat gemeten, gesimuleerd of onbekend is.
+
+De uitlezing gebruikt voor een gevecht het kenmerk van één specifieke vijand tot het spel diens dood meldt. Afstand nemen bij een aanval onderbreekt de achtervolging zonder van doel te wisselen. Ook zonder uitbreiding blijft de bot een met naam herkende elite zoeken wanneer de balk verdwijnt. Reageer op actieve waarschuwingen zoals `Get away` in het midden van het scherm. Oude chatregels mogen geen nieuwe vlucht veroorzaken.
 
 ## Diagnose bij een nieuwe melding
 

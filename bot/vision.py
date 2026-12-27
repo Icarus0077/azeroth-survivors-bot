@@ -257,7 +257,8 @@ TOTEM_SPELLS = {"magma totem", "searing totem"}
 
 
 def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None,
-                lines: tuple[TextLine, ...] = (), game_seconds: int | None = None) -> Card:
+                lines: tuple[TextLine, ...] = (), game_seconds: int | None = None,
+                needs_totems: bool = False) -> Card:
     """Learn the requested spells first, then weigh rarity and useful upgrades."""
     priorities = {
         "magma totem": 36,
@@ -273,7 +274,7 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     def totem_growth(card: Card, changes: list[tuple[float, str]] | None = None) -> float:
         # Totems cast automatically. Faster casts increase placements during
         # a run; longer duration keeps more on the field as waves grow.
-        if (game_seconds is None or game_seconds < 240 or
+        if ((not needs_totems and (game_seconds is None or game_seconds < 240)) or
                 (health is not None and health < .55) or
                 canonical_spell(card.name) not in TOTEM_SPELLS):
             return 0
@@ -283,8 +284,9 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
                        for change, effect in changes if effect.startswith("cooldown"))
         duration = sum(max(0, change) for change, effect in changes if re.match(
             r"(?:(?:spell|totem|effect|buff)s?\s+)?duration\b", effect))
-        stage = min(3, game_seconds // 240)
-        return min(45, stage * (2 * cooldown + .5 * duration))
+        stage = min(3, max(1, (game_seconds or 0) // 240))
+        return min(65, stage * (2 * cooldown + .5 * duration)
+                   + (min(40, 4 * cooldown) if needs_totems else 0))
 
     def score(card: Card, include_rarity: bool = True) -> float:
         name = canonical_spell(card.name)

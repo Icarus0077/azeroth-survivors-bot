@@ -70,7 +70,8 @@ class NavigationMemory:
                                    now + lifetime, boundary=boundary)
         self.blocked = [item for item in self.blocked
                         if item.expires > now and not (
-                            (item.x - self.x)**2 + (item.y - self.y)**2 < 16
+                            item.boundary == boundary
+                            and (item.x - self.x)**2 + (item.y - self.y)**2 < 16
                             and item.forward[0] * heading[0] + item.forward[1] * heading[1] > .75)]
         self.blocked.append(approach)
         self.blocked = self.blocked[-64:]
