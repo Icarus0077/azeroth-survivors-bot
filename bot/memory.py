@@ -13,6 +13,7 @@ import zlib
 
 import numpy as np
 
+from bot.game_clock import GameClock
 from bot.minimap import map_translation
 from bot.obstacles import BlockedApproach, NavigationMemory
 from bot.vision import TextLine
@@ -124,6 +125,7 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     max_gold = 0
     cache_cost: int | None = None
     game_seconds = 0
+    result_seconds = None
     elapsed = 0.0
     lowest_health = 1.0
     bosses_defeated: list[str] = []
@@ -182,10 +184,17 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
             if isinstance(timer, str) and len(timer) == 5 and timer[2] == ":":
                 try:
                     minute, second = int(timer[:2]), int(timer[3:])
-                    if minute >= 0 and 0 <= second < 60:
-                        game_seconds = max(game_seconds, minute * 60 + second)
+                    seconds = minute * 60 + second
+                    if minute >= 0 and 0 <= second < 60 and seconds <= GameClock.max_seconds:
+                        game_seconds = max(game_seconds, seconds)
+                        if kind == "state" and record.get("state") in ("defeat", "victory"):
+                            result_seconds = seconds
                 except ValueError:
                     pass
+    # A single bad HUD read (e.g. 60:00 during the opening seconds)
+    # must not displace the Survived row on the result screen.
+    if result_seconds is not None:
+        game_seconds = result_seconds
     boundary_warnings = counts.get("boundary_warning", 0)
     obstacle_stalls = counts.get("obstacle_stall", 0)
     cache_opened = counts.get("cache_opened", 0)

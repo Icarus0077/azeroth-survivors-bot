@@ -156,34 +156,45 @@ def main() -> None:
                         log("foe_focus", event="engaged", target=sample.kind, serial=sample.serial,
                             source="ZoneGuide")
                 heading = map_heading(image)
+                outward = bool(sample and heading and guide.outward(sample, heading))
                 water = detect_water(image)
                 orange = detect_orange_hazard(image)
+                hit = False
                 if last_state == "playing":
                     fast_health = hud_health_fraction(image)
+                    hit = bool(fast_dodge_armed and heading
+                               and guide.quick_retreat(sample, last_health, fast_health))
                     if fast_health is not None:
                         last_health = fast_health
                 escaping = movement.river.active
                 building = detect_building(image, in_river=water.surrounded or escaping)
                 # Boss movement continues through OCR. Stop moving forward as soon
                 # as the current frame shows an unsafe path.
-                if orange.risk or water.risk or water.surrounded or building.inside or building.turn_away:
+                if (orange.risk or hit or water.risk or water.surrounded or building.inside
+                        or building.turn_away or outward
+                        or (sample and heading and guide.guard(sample, heading, navigation, time.monotonic()))):
                     keyboard.release(VK["W"])
                 # Boss ground warnings can resolve while OCR is still reading
                 # the screen. Dodge one frame immediately, then require a full
                 # observation before another fast dodge so menus stay readable.
-                if (fast_dodge_armed and last_state == "playing" and orange.risk
+                if (fast_dodge_armed and last_state == "playing" and (orange.risk or hit)
                         and not (water.risk or water.surrounded or movement.river.active
                                  or movement.shore_direction is not None
                                  or building.inside or building.turn_away)):
                     fast_dodge_armed = False
                     quick_now = time.monotonic()
                     guard = guide.guard(sample, heading, navigation, quick_now)
+                    dodge = (guide.course(sample, heading, quick_now, escape=True,
+                                          navigation=navigation, hazard=orange)
+                             if sample and heading else None)
                     quick_result = movement.step(keyboard, False, water, None, building,
                                                  orange=orange, health=last_health, heading=heading,
+                                                 course=dodge,
                                                  avoidance=guard, guided=bool(sample),
                                                  rear_blocked=guide.rear_blocked(sample, heading, navigation, quick_now))
                     last_movement_result = quick_result
-                    log("orange_avoidance", action=quick_result, fast=True,
+                    log("orange_avoidance" if orange.risk else "critical_retreat",
+                        action=quick_result, fast=True, health=last_health,
                         timer=None if not last_game_seconds else
                         f"{last_game_seconds // 60:02d}:{last_game_seconds % 60:02d}",
                         zone=boss_route.zone, boss=boss_route.target if boss_route.due else None,
@@ -358,7 +369,7 @@ def main() -> None:
                 escape = now < escape_until
                 cache = None
                 if sample and heading and not escape:
-                    cache = guide.chest(sample, heading, now, cache_budget, last_health)
+                    cache = guide.chest(sample, heading, now, cache_budget, last_health, navigation)
                 boss_visible = boss_route.visible(observation.boss_active, observation.priority_name)
                 if sample or (guide.last and guide.last.kind):
                     focus_enemy = bool(guide.last.kind)
@@ -456,16 +467,17 @@ def main() -> None:
                 roam_turn = None
                 if sample and heading:
                     roam_turn = guide.roam_turn(sample, heading)
-                    course = guide.course(sample, heading, now,
-                                          movement.retreating or (last_health is not None and last_health < .72),
-                                          escape=escape)
+                    retreat = (last_health is not None and last_health < .72) or (
+                        movement.retreating and (last_health is None or last_health < .9))
+                    course = guide.course(sample, heading, now, retreat, escape=escape,
+                                          navigation=navigation, hazard=orange)
                 lair = None
                 if not guide.last and not focus_enemy and not boss_due and not movement.retreating:
                     # Without ZoneGuide the red flag can guide exploration,
                     # but must never trigger the cache wallet/collection path.
                     lair = find_lair(image)
                 blocked_turn = (navigation.turn_away(heading, now)
-                                if avoidance is None and not sample else None)
+                                if avoidance is None and not sample and not guide.recent(now) else None)
                 # The Gold >= cache rule is identical in every zone. Terrain,
                 # danger and boss branches still decide when pursuit is safe.
                 was_inside = movement.inside
@@ -474,7 +486,7 @@ def main() -> None:
                                                 boss_due=boss_due or searching,
                                                 boss_visible=boss_visible and not searching,
                                                 course=course, lair=lair, guided=bool(sample), escape=escape,
-                                                roam_turn=roam_turn,
+                                                roam_turn=roam_turn, outward=outward,
                                                 rear_blocked=guide.rear_blocked(sample, heading, navigation, now),
                                                 orange=orange,
                                                 health=last_health,
@@ -525,9 +537,12 @@ def main() -> None:
                     else:
                         log("boss_search", timer=observation.timer, boss=boss_route.target,
                             number=boss_route.target_number, seen=boss_route.seen)
-                if sample and movement_result in ("foe_range", "critical_retreat_range", "totem_spacing"):
+                if sample and movement_result in ("foe_range", "critical_retreat_range", "totem_spacing",
+                                                  "roam_inward", "attack_escape", "orange_route"):
                     log("steering", action=movement_result, target=sample.kind, serial=sample.serial,
                         distance_m=round(math.hypot(*sample.target), 2) if sample.target else None,
+                        position=sample.position, outward=outward,
+                        last_totem_m=round(math.hypot(*sample.last_totem), 2) if sample.last_totem else None,
                         cooldown=sample.cooldown, health=last_health)
                 if movement_result in ("water_avoidance", "water_retrace", "shore_climb"):
                     log(movement_result, timer=observation.timer, health=observation.health,

@@ -291,6 +291,10 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     }
     rarity_points = {"UNKNOWN": 0, "COMMON": 0, "UNCOMMON": 4, "RARE": 8, "EPIC": 13, "LEGENDARY": 20}
 
+    def cooldown_gain(changes: list[tuple[float, str]]) -> float:
+        return sum(max(0, change if effect.startswith("cooldown reduction") else -change)
+                   for change, effect in changes if effect.startswith("cooldown"))
+
     def totem_growth(card: Card, changes: list[tuple[float, str]] | None = None) -> float:
         # Totems cast automatically. Faster casts increase placements during
         # a run; longer duration keeps more on the field as waves grow.
@@ -300,8 +304,7 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
             return 0
         if changes is None:
             changes = _changes(_card_text(card, lines))
-        cooldown = sum(max(0, change if effect.startswith("cooldown reduction") else -change)
-                       for change, effect in changes if effect.startswith("cooldown"))
+        cooldown = cooldown_gain(changes)
         duration = sum(max(0, change) for change, effect in changes if re.match(
             r"(?:(?:spell|totem|effect|buff)s?\s+)?duration\b", effect))
         stage = min(3, max(1, (game_seconds or 0) // 240))
@@ -349,12 +352,10 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
                 return 100
             column = _card_text(card, lines)
             changes = _changes(column)
-            cooldown_gain = sum(
-                change if effect.startswith("cooldown reduction") else -change
-                for change, effect in changes if effect.startswith("cooldown"))
+            reduction = cooldown_gain(changes)
             rank = re.search(r"\brank\s+(\d+)\b", column)
-            if cooldown_gain > 0:
-                return 80 + cooldown_gain
+            if reduction > 0:
+                return 80 + reduction
             if rank and int(rank.group(1)) < 5:
                 return 60
             if health is not None and health < .7 and (rank is None or int(rank.group(1)) < 8):
@@ -373,6 +374,14 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
                          and canonical_spell(card.name) in missing]
         if new_preferred:
             return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(canonical_spell(card.name)))
+    if needs_totems and health is not None and health >= .72:
+        # A long run can exceed the count target while still leaving wide
+        # gaps. Prefer faster casts after healing and learning the build.
+        faster = [card for card in cards if canonical_spell(card.name) in TOTEM_SPELLS
+                  and cooldown_gain(_changes(_card_text(card, lines))) > 0]
+        if faster:
+            return max(faster, key=lambda card: score(card, include_rarity=False))
+    if missing:
         # Keep free spell slots for the requested build when no requested new spell appears.
         existing = [card for card in cards if not card.is_new and card.name != "UNKNOWN"]
         return max(existing or cards, key=lambda card: score(card, include_rarity=False))

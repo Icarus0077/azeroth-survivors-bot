@@ -22,7 +22,15 @@ De uitlezing gebruikt voor een gevecht het kenmerk van één specifieke vijand t
 
 De live test in Feralas op 27 december bevestigde dat ZoneGuide bij 90% interfaceschaal uitleesbaar is. Zoek de balk op schaal en controleer de volledige meting. Bij een herstart van de balk kunnen actieve totems al in de eerste telling staan. Tel die groep geen tweede keer. Gebruik de positie om een vastgelopen kist te herkennen, want meerdere kisten gaven hetzelfde nummer 65535.
 
-Bij veel vastlopers controleer je ook het chatvak linksonder. In een eerdere run kwamen de bewegingstoetsen in `Say` terecht. De bot sluit dat vak met Escape zodra er alleen herhaalde bewegingstoetsen in staan. Bij betrouwbare ZoneGuide-posities gaan de actuele blokkades en dichtbij gelegen bekende randen voor. Ver van het startpunt zijn is op zichzelf geen grensmelding. Stuur alleen bij het vrij verkennen geleidelijk naar binnen. Bij lage gezondheid moet de bot kunnen vluchten.
+Bij veel vastlopers controleer je ook het chatvak linksonder. In een eerdere run kwamen de bewegingstoetsen in `Say` terecht. De bot sluit dat vak met Escape zodra er alleen herhaalde bewegingstoetsen in staan. Bij betrouwbare ZoneGuide-posities gaan de actuele blokkades en dichtbij gelegen bekende randen voor. Ver van het startpunt zijn is op zichzelf geen grensmelding. Bij lage gezondheid moet de bot kunnen vluchten.
+
+## Routes voor alle 13 zones
+
+De bot kijkt één stap vooruit en kiest bij een gevecht of vlucht bij voorkeur de vrije boog naar binnen. Controleer de route ook bij een snelle rode of oranje waarschuwing. Houd afstand van het gekozen doel en draai bij een geblokkeerde vlucht zijwaarts weg. Vermijd achteruitlopen als een vijand of een bekende rand achter de speler ligt. Een verre kist blijft bereikbaar als de weg veilig is. Geef bij vergelijkbare kisten de route terug naar binnen voorrang.
+
+Volg de afstand tussen de laatste zes gemeten plaatsingen ook na de honderdste totem. Bij grote afstanden moeten kortere totemcooldowns en een eerdere bocht helpen. Genezing, een veilige route en het leren van de voorkeursvaardigheden blijven voorgaan. Het gemiddelde kan sterk afwijken van 5 meter, ook doordat het spel meerdere totems tegelijk plaatst.
+
+De Feralas-proef `20261227-161234` duurde volgens het eindscherm 08:43. Er waren geen grensmeldingen, vier korte blokkades, zeven kisten en twee verslagen bazen. ZoneGuide schatte 343 totems en mat gemiddeld 9,49 meter over 157 afstanden. De laatste klap was een melee-aanval van een Longtooth Runner. De eerdere reactie op snel gezondheidsverlies en de ruimere voorbereidingstijd voor een grote totemafstand zijn na die proef toegevoegd en alleen offline getest. Gebruik de tijd op het eindscherm als een losse klokmeting daarvan afwijkt.
 
 ## Diagnose bij een nieuwe melding
 

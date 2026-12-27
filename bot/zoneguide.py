@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 import math
@@ -9,6 +10,7 @@ import math
 import numpy as np
 from PIL import Image
 
+from bot.hazards import OrangeHazard
 from bot.minimap import CacheBearing, CacheBudget
 from bot.obstacles import Avoidance, NavigationMemory
 
@@ -112,6 +114,16 @@ def unit(v: Point) -> Point:
     return (v[0]/size, v[1]/size) if size else (0., 0.)
 
 
+def dot(a: Point, b: Point) -> float:
+    return a[0]*b[0] + a[1]*b[1]
+
+
+# Include exact tangents so an escape along an edge never has to approach
+# the locked enemy. Order breaks ties in favour of the current route.
+ARCS = tuple((round(math.cos(math.radians(a)), 10), round(math.sin(math.radians(a)), 10))
+             for a in (0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180))
+
+
 @dataclass
 class Guide:
     goal: int = 100
@@ -120,10 +132,11 @@ class Guide:
     changed_at: float = float("-inf")
     # Unlike persistent minimap marks these are in metres from this run's spawn.
     terrain: NavigationMemory = field(default_factory=lambda: NavigationMemory(
-        boundary_radius=15, obstacle_radius=6))
+        boundary_radius=19, obstacle_radius=7))
     bypass_position: Point | None = None
     bypass_until: float = 0
     orbit: int = 1
+    gaps: deque[float] = field(default_factory=lambda: deque(maxlen=6))
     _totem_offset: int = 0
     _kill_offset: int = 0
     _serial_offset: int = 0
@@ -149,7 +162,9 @@ class Guide:
         # its local counters and coordinate origin partway through that run.
         if self.last and (sample.kills + self._kill_offset < self.last.kills
                           or sample.serial + self._serial_offset < self.last.serial
-                          or (not sample.serial and sample.totems + self._totem_offset < self.last.totems)):
+                          or (not sample.serial and sample.totems + self._totem_offset < self.last.totems)
+                          or (sample.position == (0, 0) and math.hypot(*self.last.position) > 16
+                              and sample.last_totem == (0, 0) and not sample.serial)):
             # On the first packet of a restarted HUD the active group is
             # included again. Use it as the new baseline, not as fresh casts.
             self._totem_offset = self.last.totems - sample.totems
@@ -158,6 +173,8 @@ class Guide:
             self.terrain.reset()
             self.bypass_position = None
         total = max(self.last.totems if self.last else 0, sample.totems+self._totem_offset)
+        if self.last and total > self.last.totems and sample.last_gap is not None:
+            self.gaps.append(sample.last_gap)
         sample = replace(sample, totems=total,
                          kills=sample.kills+self._kill_offset, serial=sample.serial+self._serial_offset)
         self.last = sample
@@ -167,14 +184,20 @@ class Guide:
     def needs_totems(self, seconds: int, duration: int) -> bool:
         if self.last is None:
             return True
+        # A large number of casts does not mean they are well distributed.
+        # Count only distinct placement samples, including after the goal.
+        if len(self.gaps) >= 3 and sum(self.gaps)/len(self.gaps) > self.spacing * 1.35:
+            return True
         return (self.last.totems < self.goal and
                 (self.last.totems <= self.goal * (seconds + 60) / duration
                  or (self.last.last_gap or 0) > self.spacing * 1.5))
 
     def chest(self, sample: Reading, heading: Point, now: float,
-              budget: CacheBudget, health: float | None) -> CacheBearing | None:
+              budget: CacheBudget, health: float | None,
+              navigation: NavigationMemory | None = None) -> CacheBearing | None:
         if sample.kind or not budget.affordable(now) or (health is not None and health < .72):
             return None
+        routes = []
         for vec in (sample.cache, sample.alternate):
             if vec is None:
                 continue
@@ -184,9 +207,14 @@ class Guide:
             if (self.bypass_position and now < self.bypass_until
                     and math.dist(self.bypass_position, position) < 1.5):
                 continue
-            if not self.terrain.avoid(unit(vec), now):
-                return relative(vec, heading)
-        return None
+            if self._blocked(unit(vec), now, navigation):
+                continue
+            # Prefer a reachable chest on the way inside. Distance from
+            # spawn alone is not proof that an outlying chest is unsafe.
+            bearing = relative(vec, heading)
+            extra = max(0., math.hypot(*position) - max(36., math.hypot(*sample.position)))
+            routes.append((bearing.distance + extra, bearing))
+        return min(routes, key=lambda route: route[0])[1] if routes else None
 
     def blocked_chest(self, sample: Reading, now: float, bearing: CacheBearing | None = None,
                       heading: Point | None = None) -> None:
@@ -198,13 +226,39 @@ class Guide:
             self.bypass_position = (sample.position[0] + vector[0], sample.position[1] + vector[1])
             self.bypass_until = now + 20
 
+    def _blocked(self, direction: Point, now: float,
+                 navigation: NavigationMemory | None) -> bool:
+        return bool(self.terrain.avoid(direction, now) or
+                    (navigation and navigation.avoid(direction, now, nearby_edges_only=True)))
+
     def guard(self, sample: Reading | None, heading: Point | None,
               navigation: NavigationMemory, now: float) -> Avoidance | None:
         if sample:
             danger = self.terrain.avoid(heading, now)
             if danger:
                 return danger
-        return navigation.avoid(heading, now, nearby_edges_only=bool(sample))
+        return navigation.avoid(heading, now, nearby_edges_only=self.recent(now) or bool(sample))
+
+    def recent(self, now: float) -> bool:
+        # A single missing HUD packet at launch should not initiate a long
+        # old minimap detour. No position from that packet is used to steer.
+        return self.last is not None and now - self.changed_at < 3
+
+    @staticmethod
+    def quick_retreat(sample: Reading | None, previous_hp: float | None,
+                      hp: float | None) -> bool:
+        if not sample or not sample.target or hp is None or hp >= .72:
+            return False
+        # Get a head start on a closing enemy before a full OCR pass.
+        return (math.hypot(*sample.target) < 9
+                or (previous_hp is not None and previous_hp - hp >= .18))
+
+    @staticmethod
+    def outward(sample: Reading, heading: Point) -> bool:
+        """One moving turn plus the next screen read can cover about 9 m."""
+        x, y = sample.position
+        return (dot(sample.position, heading) >= 0
+                and math.hypot(x + 9*heading[0], y + 9*heading[1]) > 43)
 
     @staticmethod
     def roam_turn(sample: Reading, heading: Point) -> str | None:
@@ -212,7 +266,7 @@ class Guide:
         # walking turn must never start a multi-step boundary recovery.
         x, y = sample.position
         home = relative((-x, -y), heading)
-        if home.distance > 36 and home.forward <= 0:
+        if Guide.outward(sample, heading):
             return "A" if home.right < 0 else "D"
         return None
 
@@ -221,60 +275,97 @@ class Guide:
         if heading is None:
             return False
         rear = -heading[0], -heading[1]
+        if sample and sample.target:
+            foe = relative(sample.target, rear)
+            if foe.distance < 18 and foe.forward > 0 and abs(foe.right) < 9:
+                return True
         return self.guard(sample, rear, navigation, now) is not None
 
-    def course(self, sample: Reading, heading: Point, now: float,
-               retreating: bool = False, escape: bool = False) -> CacheBearing | None:
-        """Range control first. Bias the safe arc away from the last cast."""
-        target = sample.target
-        spread = (sample.last_totem is not None and sample.cooldown is not None
-                  and sample.cooldown <= 1.2 and math.hypot(*sample.last_totem) < self.spacing)
-        if target is None:
-            if (not sample.last_totem or sample.cooldown is None
-                    or sample.cooldown > 1.2 or sample.kind or retreating or escape):
-                return None
-            x, y = sample.last_totem
-            distance = math.hypot(x, y)
-            if distance < .5:
-                return None
-            # Move out to the requested gap, then bend the route rather
-            # than stopping or turning back into the previous pack.
-            if spread:
-                path = (-x, -y)
-            elif relative((x, y), heading).forward < 0:
-                path = (-y, x) if x*heading[1] > y*heading[0] else (y, -x)
-            else:
-                return None
-            return None if self.terrain.avoid(unit(path), now) else relative(path, heading)
-        distance = math.hypot(*target)
-        x, y = unit(target)
-        if not distance:
-            return CacheBearing(1, 1, 0)
-        if escape or distance < 8 or (retreating and distance < 16):
-            danger = self.terrain.avoid((-x, -y), now)
-            if not danger:
-                return relative((-x, -y), heading)
-            # The direct retreat hits an edge. Get off the attack line on
-            # the tangent that leads inland, without walking at the enemy.
-            for path in ((-y, x), (y, -x)):
-                if (relative(path, danger.heading).forward >= 0
-                        and not self.terrain.avoid(path, now)):
-                    return relative(path, heading)
+    def _spacing_path(self, sample: Reading, heading: Point) -> Point | None:
+        """Bend around the last cast early enough to close a wide gap."""
+        if sample.last_totem is None or sample.cooldown is None:
             return None
-        # Move on the tangent at ~12 m, close back into automatic spell
-        # range if the target gets away, open up as health drops.
-        radius = 18 if retreating else 12
-        radial = max(-1, min(1, (distance - radius)/5))
-        if retreating:
-            radial = min(0, radial)
-        side = math.sqrt(1 - radial**2)
-        if spread:
-            tx, ty = sample.last_totem
-            if abs(x*ty - y*tx) > .5:
-                self.orbit = -1 if x*ty - y*tx > 0 else 1
-        for sign in (self.orbit, -self.orbit):
-            direction = (radial*x - sign*side*y, radial*y + sign*side*x)
-            if not self.terrain.avoid(direction, now):
-                self.orbit = sign
-                return relative(direction, heading)
-        return None
+        distance = math.hypot(*sample.last_totem)
+        # A wide gap needs more steering time than a small correction.
+        lead = 5.5 if distance > 2 * self.spacing else 3.5
+        if distance < .5 or sample.cooldown > lead:
+            return None
+        x, y = unit(sample.last_totem)
+        if distance < self.spacing and sample.cooldown <= 1.2:
+            return -x, -y
+        # A tangent keeps the player moving. Spiral back towards the ring
+        # when too far out, without doubling back through the last cast.
+        inward = max(-.55, min(.88, (distance-self.spacing-1) / self.spacing))
+        side = math.sqrt(1 - inward**2)
+        if -y*heading[0] + x*heading[1] < 0:
+            side = -side
+        return inward*x - side*y, inward*y + side*x
+
+    def course(self, sample: Reading, heading: Point, now: float,
+               retreating: bool = False, escape: bool = False, *,
+               navigation: NavigationMemory | None = None,
+               hazard: OrangeHazard = OrangeHazard()) -> CacheBearing | None:
+        """Choose a reachable arc without switching the locked enemy."""
+        distance = math.hypot(*sample.target) if sample.target else 0
+        enemy = unit(sample.target) if distance else None
+        urgent = retreating or escape or hazard.risk or (enemy is not None and distance < 9)
+        spacing = None if urgent else self._spacing_path(sample, heading)
+        home = unit((-sample.position[0], -sample.position[1]))
+        # This is a soft bias for *all* routes, not a fictional map boundary.
+        # Near the outside it is cheaper to kite sideways than to keep
+        # extending an outward run until a chat warning appears.
+        bias = max(0., min(1., (math.hypot(*sample.position) - 30) / 14))
+        radial = 0.
+        if enemy:
+            x, y = enemy
+            if urgent:
+                preferred = (-x, -y)
+            else:
+                radial = max(-1., min(1., (distance - 12) / 5))
+                side = self.orbit * math.sqrt(1 - radial**2)
+                preferred = (radial*x - side*y, radial*y + side*x)
+        elif hazard.risk:
+            # With no unit bearing, immediately arc to the clearer flank.
+            side = 1 if hazard.safer_turn() == "D" else -1
+            preferred = unit((heading[0] - 2*side*heading[1], heading[1] + 2*side*heading[0]))
+        elif self.outward(sample, heading):
+            preferred = home
+        elif spacing and not sample.kind:
+            preferred = spacing
+        else:
+            return None
+
+        best, best_score = None, -math.inf
+        px, py = preferred
+        for cosine, sine in ARCS:
+            path = (px*cosine - py*sine, py*cosine + px*sine)
+            if enemy and urgent and dot(path, enemy) > 1e-6:
+                continue
+            if self._blocked(path, now, navigation):
+                continue
+            score = cosine
+            # Do not let a turn back to the centre send us into a boss.
+            if enemy and not urgent:
+                approach = dot(path, enemy)
+                if distance < 14 and approach > .4:
+                    continue
+                score -= abs(approach - radial)
+                if spacing and 10 <= distance <= 17:
+                    score += 1.25 * dot(path, spacing)
+            inward = dot(path, home)
+            score += bias * ((1.7 if urgent else 2.5) * inward + min(0., inward))
+            if hazard.risk:
+                view = relative(path, heading)
+                exposure = (hazard.left + 1.5*hazard.near_left if view.right < 0
+                            else hazard.right + 1.5*hazard.near_right)
+                score -= 2 * (abs(view.right)*exposure + max(0., view.forward)*hazard.ahead_red)
+                score += .5 * abs(view.right) + .25 * view.forward
+            if score > best_score:
+                best, best_score = path, score
+        if best is None:
+            return None
+        if enemy and not urgent:
+            tangent = -enemy[1]*best[0] + enemy[0]*best[1]
+            if abs(tangent) > .2:
+                self.orbit = 1 if tangent > 0 else -1
+        return relative(best, heading)

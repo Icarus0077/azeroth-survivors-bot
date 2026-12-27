@@ -148,6 +148,15 @@ class BotMemoryTests(unittest.TestCase):
                             '{"kind":"frame","timer":"12:29"}\n', encoding="utf-8")
         self.assertEqual(diagnose_run(log_path)["game_seconds"], 749)
 
+    def test_final_survived_row_overrides_larger_ocr_clock(self):
+        log_path = self.root / "events.jsonl"
+        log_path.write_text('{"kind":"memory_avoidance","timer":"60:00"}\n'
+                            '{"kind":"frame","timer":"18:40"}\n'
+                            '{"kind":"state","state":"defeat","timer":"08:43"}\n'
+                            '{"kind":"end","outcome":"defeat","elapsed":607}\n',
+                            encoding="utf-8")
+        self.assertEqual(diagnose_run(log_path)["game_seconds"], 523)
+
     def test_existing_screenshot_cause_survives_backfill_without_a_log_event(self):
         run = self.root / "runs" / "20261226-183533"
         run.mkdir(parents=True)
