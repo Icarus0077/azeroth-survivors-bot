@@ -7,7 +7,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from bot.vision import (Card, TextLine, Vision, choose_card, choose_treasure,
-                        hud_health_fraction, preferred_jewelry, totem_extra_targets)
+                        hud_health_fraction, preferred_jewelry, totem_area_gain,
+                        totem_extra_targets)
 
 
 class TreasureTests(unittest.TestCase):
@@ -164,6 +165,59 @@ class LevelUpTests(unittest.TestCase):
 
     def test_prefers_area_on_magma_totem(self):
         self.assertEqual(self.pick("+33% area", "-5% cooldown"), "Magma Totem")
+        self.assertEqual(self.pick("+12% area", "-13% cooldown"), "Magma Totem")
+        self.assertEqual(self.pick("+10% area", "+60% damage"), "Magma Totem")
+        self.assertEqual(self.pick("+18% area", "+1 targets"), "Magma Totem")
+
+    def test_area_retry_requires_visible_increase_on_totem_card(self):
+        for retry, expected in (("+12% area", 12), ("12% area", 0), ("-12% area", 0)):
+            with self.subTest(retry=retry), patch("bot.vision.RapidOCR") as engine:
+                engine.return_value.side_effect = [
+                    self.ocr_result(("LEVEL UP", 647, 310), ("COMMON", 366, 533),
+                                    ("Magma Totem", 366, 555), ("12% area", 366, 613),
+                                    ("EPIC", 928, 544), ("Searing Totem", 928, 565),
+                                    ("-13% cooldown", 928, 619)),
+                    self.ocr_result((retry, 159, 47)),
+                ]
+                obs = Vision().observe(Image.new("RGB", (1727, 1371)))
+                self.assertEqual(totem_area_gain(obs.cards[0], obs.lines), expected)
+                self.assertEqual(choose_card(obs.cards, 1., self.full_build, obs.lines),
+                                 obs.cards[0] if expected else obs.cards[1])
+
+    def test_area_retry_does_not_count_an_existing_extra_target_twice(self):
+        with patch("bot.vision.RapidOCR") as engine:
+            engine.return_value.side_effect = [
+                self.ocr_result(("LEVEL UP", 647, 310), ("COMMON", 366, 533),
+                                ("Searing Totem", 366, 555), ("+1 targets", 366, 613),
+                                ("12% area", 366, 640)),
+                self.ocr_result(("+1 targets", 159, 38), ("+12% area", 159, 68)),
+            ]
+            obs = Vision().observe(Image.new("RGB", (1727, 1371)))
+            self.assertEqual(totem_extra_targets(obs.cards[0], obs.lines), 1)
+            self.assertEqual(totem_area_gain(obs.cards[0], obs.lines), 12)
+
+    def test_totem_area_uses_actual_gain_after_targets_and_before_cooldown(self):
+        for first, second in (("Magma Totem", "Searing Totem"), ("Searing Totem", "Magma Totem")):
+            cards = (Card(1, first, "COMMON", False, .28, .54),
+                     Card(2, second, "LEGENDARY", False, .50, .54),
+                     Card(3, "Frost Shock", "LEGENDARY", False, .72, .54))
+            for left, right, expected in (
+                ("+12% area", "-23% cooldown", 1),
+                ("+67% » +85% area of effect", "+17% area", 1),
+                ("+67% +68% area", "+15% area", 2),
+                ("+2 targets", "+1 target +45% area", 1),
+                ("+1 target +12% area", "+1 target -23% cooldown", 1),
+                ("+12% area -8% cooldown", "+12% area -4% cooldown", 1),
+                ("-4% cooldown", "-6% cooldown", 2),
+                ("+20% » +15% area", "-5% cooldown", 2),
+            ):
+                lines = (TextLine(left, .28, .61, 1), TextLine(right, .50, .61, 1),
+                         TextLine("+90% area", .72, .61, 1))
+                with self.subTest(first=first, left=left, right=right):
+                    self.assertEqual(totem_area_gain(cards[2], lines), 0)
+                    for seconds in (20, 900):
+                        self.assertEqual(choose_card(cards, 1., self.full_build, lines, seconds,
+                                                     needs_totems=True).number, expected)
 
     def test_requested_spell_order_without_special_modifiers(self):
         cards = tuple(Card(i, name, "COMMON", False, .2 + i * .15, .54) for i, name in
@@ -174,7 +228,7 @@ class LevelUpTests(unittest.TestCase):
                                          {spell.lower() for spell in expected}, ()).name, name)
 
     def test_prefers_faster_chain_lightning(self):
-        self.assertEqual(self.pick("+12% area", "-13% cooldown"), "Chain Lightning")
+        self.assertEqual(self.pick("+12% damage", "-13% cooldown"), "Chain Lightning")
 
     def test_totem_duration_is_an_upgrade_but_base_duration_is_not(self):
         self.assertEqual(self.pick("+ 22% duration", "-5% cooldown"), "Magma Totem")
@@ -184,8 +238,8 @@ class LevelUpTests(unittest.TestCase):
     def test_duration_and_cooldown_stack_on_one_card(self):
         self.assertEqual(self.pick("+15% duration -7% cooldown", "-10% cooldown"), "Magma Totem")
 
-    def test_extra_target_beats_moderate_area_or_damage(self):
-        self.assertEqual(self.pick("+18% area", "+1 targets"), "Chain Lightning")
+    def test_extra_target_beats_moderate_duration_or_damage(self):
+        self.assertEqual(self.pick("+18% duration", "+1 targets"), "Chain Lightning")
         self.assertEqual(self.pick("+34% damage", "+ 1 target"), "Chain Lightning")
         self.assertEqual(self.pick("+18% area", "strikes 2 targets"), "Magma Totem")
 
@@ -253,7 +307,7 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((old_legendary, chain), .9, set()), chain)
 
     def test_damage_and_healing_upgrades_count(self):
-        self.assertEqual(self.pick("+10% area", "+60% damage"), "Chain Lightning")
+        self.assertEqual(self.pick("+10% duration", "+60% damage"), "Chain Lightning")
         heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
         bolt = Card(2, "Lightning Bolt", "COMMON", False, .72, .54)
         lines = (TextLine("+9% healing", .28, .61, 1),

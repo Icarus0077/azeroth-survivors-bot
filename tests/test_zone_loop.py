@@ -16,7 +16,7 @@ from bot.buildings import BuildingEstimate
 from bot.hazards import OrangeHazard
 from bot.movement import Movement
 from bot.terrain import WaterEstimate
-from bot.vision import Observation, TextLine, movement_in_chat, survived_timer
+from bot.vision import Card, Observation, TextLine, movement_in_chat, survived_timer
 from bot.zoneguide import Reading
 
 
@@ -36,6 +36,45 @@ class SoloRunTests(unittest.TestCase):
         for zone in ZONE_BOSSES:
             with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
                 self.replay(Path(root), zone)
+
+    def test_records_totem_offers_separately_from_selected_card_and_click(self):
+        playing = Observation("playing", (), (), 1., "00:44", False)
+        cards = (Card(1, "Magma Totem", "LEGENDARY", False, .28, .54),
+                 Card(2, "Searing Totem", "COMMON", False, .50, .54),
+                 Card(3, "Healing Wave", "COMMON", False, .72, .54))
+        bonuses = (TextLine("+1 target", .28, .61, 1), TextLine("+2 targets", .50, .61, 1))
+        area = TextLine("+12% area", .28, .63, 1)
+        heal = TextLine("-6% cooldown", .72, .61, 1)
+        for lines, selected, sent, animating in (
+            (bonuses + (area,), 2, True, False),
+            (bonuses, 2, False, False),
+            (bonuses + (heal,), 3, True, True),
+            ((area,), 1, True, False),
+            ((area, heal), 3, True, True),
+        ):
+            offer = replace(playing, state="level_up", cards=cards, lines=lines, timer=None, health=None)
+            observations = [offer, replace(playing, state="victory")]
+            if animating:
+                observations.insert(0, replace(offer, cards=(), lines=()))
+            picture = Mock(width=1000, height=800)
+            with self.subTest(lines=lines, sent=sent), tempfile.TemporaryDirectory() as root, \
+                    patch.object(run, "click_client", return_value=sent) as click:
+                path, _ = self.run_frames(Path(root), [None] * len(observations), observations,
+                                          picture=picture)
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                event, = (e for e in events if e["kind"] == "card")
+                click.assert_called_once_with(1, round(1000 * cards[selected - 1].x), 432)
+                self.assertEqual(event["number"], selected)
+                self.assertIs(event["click_sent"], sent)
+                self.assertEqual(event["totem_extra_targets"], 2 if selected == 2 else 0)
+                self.assertEqual([c["totem_extra_targets"] for c in event["choices"]],
+                                 [1, 2, 0] if bonuses[0] in lines else [0, 0, 0])
+                self.assertEqual(event["totem_area_gain"], 12 if selected == 1 else 0)
+                self.assertEqual([c["totem_area_gain"] for c in event["choices"]],
+                                 [12, 0, 0] if area in lines else [0, 0, 0])
+                expected = r"^totem-offer-\d+\.png$" if animating else r"^state-\d+-level_up\.png$"
+                self.assertRegex(event["offer_frame"], expected)
+                picture.save.assert_any_call(path.parent / event["offer_frame"])
 
     def test_group_or_rapid_damage_interrupts_totem_turn_and_affordable_cache(self):
         playing = Observation("playing", (), (), 1., "09:43", False, gold=19, cache_cost=20)
@@ -125,8 +164,10 @@ class SoloRunTests(unittest.TestCase):
         self.assertEqual([e["serial"] for e in events if e["kind"] == "foe_focus"
                           and e["event"] == "engaged"], [1, 2, 3, 4, 5, 6])
 
-    def run_frames(self, root, frames, observations, health=None):
-        keyboard, vision, equipment, picture = MagicMock(), Mock(), Mock(), Mock()
+    def run_frames(self, root, frames, observations, health=None, *, picture=None):
+        keyboard, vision, equipment = MagicMock(), Mock(), Mock()
+        if picture is None:
+            picture = Mock()
         keyboard.__enter__.return_value.stop_requested.return_value = False
         vision.observe.side_effect = observations
         with ExitStack() as stack:

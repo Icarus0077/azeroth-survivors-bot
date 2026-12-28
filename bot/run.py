@@ -27,9 +27,9 @@ from bot.mouse import click_client
 from bot.movement import Movement
 from bot.obstacles import ForwardProgress, NavigationMemory, ObstacleTracker, WaterStallTracker
 from bot.terrain import detect_water
-from bot.vision import (Vision, canonical_spell, choose_card, choose_treasure,
+from bot.vision import (TOTEM_SPELLS, Vision, canonical_spell, choose_card, choose_treasure,
                         hud_health_fraction, movement_in_chat, preferred_jewelry,
-                        totem_extra_targets)
+                        totem_area_gain, totem_extra_targets)
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
                         find_game_window, game_is_foreground, restore_from_assistant_window)
 from bot.zoneguide import Guide, decode
@@ -307,9 +307,11 @@ def main() -> None:
                     restore_from_assistant_window(hwnd, occluded=True)
                     time.sleep(0.2)
                     continue
+                state_frame = None
                 if observation.state != last_state:
                     log("state", state=observation.state, timer=observation.timer, health=observation.health)
-                    image.save(run_dir / f"state-{int(now-start):04d}-{observation.state}.png")
+                    state_frame = f"state-{int(now-start):04d}-{observation.state}.png"
+                    image.save(run_dir / state_frame)
                     last_state = observation.state
                     if observation.state in ("level_up", "treasure"):
                         level_up_since = now
@@ -365,11 +367,26 @@ def main() -> None:
                                 if observation.state == "level_up" else
                                 choose_treasure(observation.cards, observation.lines, known_items))
                         item = preferred_jewelry(card, observation.lines) if observation.state == "treasure" else None
+                        choices = [dict(c.__dict__,
+                                        totem_extra_targets=totem_extra_targets(c, observation.lines),
+                                        totem_area_gain=totem_area_gain(c, observation.lines))
+                                   for c in observation.cards]
+                        # Reuse the state image only if it is this exact offer. The
+                        # first frame may still be animating when the menu appears.
+                        offer_frame = None
+                        if observation.state == "level_up" and any(
+                                canonical_spell(c.name) in TOTEM_SPELLS for c in observation.cards):
+                            offer_frame = state_frame
+                            if offer_frame is None:
+                                offer_frame = f"totem-offer-{int((now-start)*1000):07d}.png"
+                                image.save(run_dir / offer_frame)
+                        sent = click_client(hwnd, round(image.width * card.x), round(image.height * card.y))
                         log("card", number=card.number, name=card.name, rarity=card.rarity,
                             screen=observation.state, item=item, game_seconds=last_game_seconds,
                             totem_extra_targets=totem_extra_targets(card, observation.lines),
-                            choices=[c.__dict__ for c in observation.cards])
-                        if click_client(hwnd, round(image.width * card.x), round(image.height * card.y)):
+                            totem_area_gain=totem_area_gain(card, observation.lines),
+                            choices=choices, click_sent=sent, offer_frame=offer_frame)
+                        if sent:
                             if observation.state == "level_up" and card.name != "UNKNOWN":
                                 known_spells.add(canonical_spell(card.name))
                             elif item is not None:

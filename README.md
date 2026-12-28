@@ -68,7 +68,9 @@ Het spel plaatst Magma Totem en Searing Totem automatisch. De doelen in `artifac
 
 De schatting combineert wijzigingen in het aantal actieve totems met het opnieuw starten van cooldowns. `summary.json` bevat het geschatte totaal en de gemiddelde afstand tussen waargenomen plaatsingen. Gelijktijdige en gemiste plaatsingen kunnen de meting beïnvloeden. Zonder metingen staat er `null`.
 
-Na genezing en het leren van de voorkeursvaardigheden kiest de bot bij Magma Totem en Searing Totem eerst de kaart die de meeste extra doelwitten geeft. Zo wint +2 van +1, ook als de andere kaart Legendary is. Bij gelijke aantallen kiest hij de kortere cooldown. Als geen van beide totems extra doelwitten krijgt, blijven kortere cooldowns belangrijk. Vanaf spelminuut 4, 8 en 12 krijgen kortere cooldowns en langere duur steeds meer gewicht. In `events.jsonl` vermeldt elke `card`-regel de spelklok en het aantal herkende extra doelwitten op de gekozen totemkaart (`totem_extra_targets`).
+Na genezing en het leren van de voorkeursvaardigheden kiest de bot bij Magma Totem en Searing Totem eerst de kaart die de meeste extra doelwitten geeft. Zo wint +2 van +1, ook als de andere kaart Legendary is. Bij evenveel extra doelwitten, ook nul, kiest hij de grootste toename van het werkingsgebied (**area**). Daarna gaat de grootste verkorting van de cooldown voor. Deze volgorde geldt vanaf de eerste level-up in alle 13 zones.
+
+In `events.jsonl` vermeldt elke `card`-regel de spelklok en de gekozen kaart. Vergelijk `totem_extra_targets` en `totem_area_gain` van de keuze met dezelfde velden per aangeboden kaart in `choices`. De winst in area staat in procentpunten. Bij een herkende totemkaart verwijst `offer_frame` naar het lokale spelbeeld waarop de bot de keuze baseerde. Dat geldt ook als Healing Wave voorgaat. `click_sent` bevestigt alleen dat de bot de klik verstuurde. Controleer de volgende kaart van dezelfde spreuk om te zien of de rang is gestegen.
 
 ### Eén tegenstander tegelijk
 

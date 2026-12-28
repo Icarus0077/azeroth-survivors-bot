@@ -42,7 +42,9 @@ _DEFAULT_USER_GOALS = {
                        "Kies ook kortere cooldowns voor Magma Totem en Searing Totem."),
     "totem_targets": ("Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "
                       "+1 of meer extra doelwitten voor Magma Totem en Searing Totem. "
-                      "Kies de grootste bonus en bij gelijke aantallen de kortere cooldown."),
+                      "Kies het grootste aantal extra doelwitten en daarna de meeste extra area."),
+    "totem_area": ("Kies voor Magma Totem en Searing Totem bij evenveel extra doelwitten, ook nul, "
+                   "de grootste toename van het werkingsgebied (area). Kies daarna de kortere cooldown."),
     "totem_status": ("Het aantal is een minimum per run en de afstand een richtwaarde. "
                      "Het spel plaatst totems automatisch. ZoneGuide schat het aantal en de afstand."),
     "caches": "Zoek kisten en open ze zodra Gold ≥ cacheprijs en de route veilig is.",
@@ -284,6 +286,11 @@ class BotMemory:
                         "Het aantal is een minimum per run en de afstand een richtwaarde. "
                         "Het spel plaatst totems automatisch. Beide doelen zijn nog niet betrouwbaar meetbaar."):
                     goals["totem_status"] = _DEFAULT_USER_GOALS["totem_status"]
+                if goals.get("totem_targets") == (
+                        "Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "
+                        "+1 of meer extra doelwitten voor Magma Totem en Searing Totem. "
+                        "Kies de grootste bonus en bij gelijke aantallen de kortere cooldown."):
+                    goals["totem_targets"] = _DEFAULT_USER_GOALS["totem_targets"]
                 for key, value in _DEFAULT_USER_GOALS.items():
                     goals.setdefault(key, value)
 

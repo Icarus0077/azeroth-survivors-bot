@@ -39,9 +39,24 @@ class BotMemoryTests(unittest.TestCase):
         self.assertEqual(goals["zones"], "alle 13")
         self.assertEqual((goals["totems_per_run"], goals["totem_spacing_meters"]), (100, 5))
         for key in ("targeting", "combat_distance", "caches", "zone_boundaries",
-                    "totem_positioning", "health_loss", "group_attacks", "spell_priority", "totem_targets"):
+                    "totem_positioning", "health_loss", "group_attacks", "spell_priority", "totem_targets",
+                    "totem_area"):
             self.assertTrue(goals[key])
         self.assertEqual(len(saved["runs"]), 1)
+
+    def test_area_replaces_old_cooldown_tiebreak_only_for_default_goal(self):
+        previous = ("Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "
+                    "+1 of meer extra doelwitten voor Magma Totem en Searing Totem. "
+                    "Kies de grootste bonus en bij gelijke aantallen de kortere cooldown.")
+        for value in (previous, "custom"):
+            data = {"version": 1, "areas": {}, "runs": [], "user_goals": {"totem_targets": value}}
+            self.path.write_text(json.dumps(data), encoding="utf-8")
+            goals = BotMemory(self.path).data["user_goals"]
+            self.assertIn("area", goals["totem_area"])
+            if value == previous:
+                self.assertIn("area", goals["totem_targets"])
+            else:
+                self.assertEqual(goals["totem_targets"], value)
 
     def test_old_log_repeated_amulet_prompt_counts_as_one_cache(self):
         first = dict(kind="cache_opened", timer=365, gold_before=640, cost_before=86)
