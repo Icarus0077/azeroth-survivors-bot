@@ -30,6 +30,12 @@ Bij veel vastlopers controleer je ook het chatvak linksonder. In een eerdere run
 
 ## Routes voor alle 13 zones
 
+Gebruik de laatste drie afgeronde runs per zone uit het lokale geheugen. Kies voor het volgen van een elite, bewaker of baas 14 meter als minstens twee van die runs eindigden door een bevestigde melee-aanval. Kies anders 12 meter. Vergelijk alleen opeenvolgende metingen van dezelfde tegenstander. Bij snel afnemende afstand mag de bot al voor de eerste treffer uitwijken. De melding `approach_warning` is een voorspelling. De afstand tot gewone vijanden blijft onbekend.
+
+Houd tijdens het vluchten het gevechtsdoel vast. Buig bij minstens 95% gezondheid na de eerste uitwijking waar mogelijk langs nabije totems, zonder op de baas af te lopen. Geef na zware schade de hele vluchttijd voorrang. Hervat een betaalbare kist na een korte omweg als de plek nog zichtbaar en bereikbaar is. Controleer in `summary.json` de afstand tot de laatste totem tijdens het gevecht los van de afstand tussen twee plaatsingen.
+
+De nieuwe regels zijn na de proef `20261228-154333` getest met simulaties in alle 13 zones en opgeslagen Feralas-beelden. De laatste drie Feralas-runs activeren de ruimere richtafstand. Controleer bij de volgende live proef de daadwerkelijke overleving, het aantal geopende kisten en beide totemafstanden.
+
 De bot kijkt één stap vooruit en kiest bij een gevecht of vlucht bij voorkeur de vrije boog naar binnen. Controleer de route ook bij een snelle rode of oranje waarschuwing. Houd afstand van het gekozen doel en draai bij een geblokkeerde vlucht zijwaarts weg. Vermijd achteruitlopen als een vijand of een bekende rand achter de speler ligt. Een verre kist blijft bereikbaar als de weg veilig is. Geef bij vergelijkbare kisten de route terug naar binnen voorrang.
 
 Volg de afstand tussen de laatste zes gemeten plaatsingen ook na de honderdste totem. Gebruik de laatste plaatsing en nabije, recente plaatsingen om een korte boog te lopen, ook tussen twee spreuken in. ZoneGuide geeft geen precieze werkingsradius door. Het gemiddelde kan afwijken van 5 meter, ook doordat het spel meerdere totems tegelijk plaatst.

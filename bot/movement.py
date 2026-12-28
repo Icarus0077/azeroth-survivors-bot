@@ -734,9 +734,9 @@ class Movement:
             # Face the route before approaching a cache. Backing toward a
             # marker can cross an unseen doorway behind the camera.
             tolerance = .25 if cache.distance < 25 else .45
+            angle = abs(math.atan2(cache.right, cache.forward))
             if cache.forward <= 0 or abs(cache.right) > max(2.5, cache.forward * tolerance):
                 key = "D" if cache.right > 0 else "A"
-                angle = abs(math.atan2(cache.right, cache.forward))
                 # Feralas logs show that longer turns often overshoot a nearby
                 # icon and alternate A/D without reducing its distance.
                 seconds = min(.34, max(.07, angle / math.radians(260)))
@@ -747,6 +747,16 @@ class Movement:
             self.last_cache_key = key
             if key == "W" and cache.distance >= 25:
                 return self._moving_pulse(keyboard, None, seconds, "cache_seek")
+            if (guided and health is not None and health >= RESUME_AT and not outward
+                    and not avoidance and not building.obstacle_turn and inland is None
+                    and cache.distance >= 10):
+                # On a clear approach, cover ground while correcting a small
+                # angle. Release W before the next read near the chest.
+                if key != "W" and angle <= math.radians(42):
+                    self.walked_forward = True
+                    return self._pulse(keyboard, ("W", key), seconds, "cache_seek")
+                if key == "W":
+                    seconds = min(.55, cache.distance / 28)
             return self._pulse(keyboard, key, seconds, "cache_seek")
         if roam_turn:
             self.walked_forward = True

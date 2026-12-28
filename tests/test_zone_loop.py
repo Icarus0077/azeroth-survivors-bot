@@ -166,6 +166,32 @@ class SoloRunTests(unittest.TestCase):
                 events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
                 self.assertEqual([e["step"] for e in events if e.get("fast")], [1])
 
+    def test_zone_history_and_shrinking_range_trigger_fast_escape_at_full_health(self):
+        playing = Observation("playing", (), (), 1., "04:20", True, gold=200, cache_cost=20)
+        base = Reading(None, "boss", 2, 1, 0, (16, 0), (3, 0), (0, 0), 110,
+                       9, (0, 5), .7, 65535, None, 251)
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                root = Path(root)
+                prior = [{"zone": zone, "run": str(i), "outcome": "defeat",
+                          "defeat_cause": {"attack": "Melee"}} for i in range(2)]
+                (root / "bot_memory.json").write_text(json.dumps(
+                    {"version": 1, "areas": {}, "runs": prior}), encoding="utf-8")
+                foe = replace(base, zone=zone)
+                frames = [foe, replace(foe, tick=5, position=(3, 0), target=(13, 0)),
+                          replace(foe, tick=15, position=(3, 6), target=(17, 0), last_totem=(0, 7)), None]
+                obs = [playing, playing, replace(playing, state="victory", health=None)]
+                path, taps = self.run_frames(root, frames, obs)
+                report = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(report["combat"], {"target_range_m": 14, "approach_warnings": 1,
+                                                    "totem_samples": 2, "mean_distance_to_last_totem_m": 6})
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                alert, = [e for e in events if e["kind"] == "approach_warning"]
+                self.assertEqual((alert["distance_m"], alert["closing_m"], alert["health"]), (13, 2.4, 1))
+                self.assertEqual([e["action"] for e in events if e.get("fast")], ["attack_escape"])
+                self.assertNotIn("cache_seek", [e["kind"] for e in events])
+                self.assertNotIn(run.VK["ENTER"], taps)
+
     def test_one_cache_while_replacement_prompt_flickers_until_play_resumes(self):
         playing = Observation("playing", (), (), 1., "06:05", False, gold=640, cache_cost=86)
         treasure = replace(playing, state="treasure", timer=None, health=None,

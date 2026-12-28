@@ -56,7 +56,9 @@ ZoneGuide leest de [uitbreidingsgegevens van het spel](https://github.com/HejAsh
 
 Controleer bij de eerste run in het botvenster of **ZoneGuide actief** verschijnt. Het logbestand bevat dan `zone_guide` met `active` op `true`. De bot zoekt de strook op de ingestelde interfaceschaal en controleert elke meting. Bij een ontbrekende of onleesbare strook gebruikt de bot geen oude coördinaten. Zonder de uitbreiding werken de visuele besturing, level-ups, waarschuwingen en uitrustingscontrole. Gericht zoeken naar kisten en het meten van totems vereisen de uitbreiding. De rode vlag op de minimap wijst naar een bewaker.
 
-Als er geen actief gevecht of gevaar is en `Gold ≥ cacheprijs`, kiest de bot uit de twee dichtstbijzijnde kisten een veilige route. Bij een blokkade probeert hij omwegen en kan hij tijdelijk uitwijken naar de tweede kist. Dichtbij stuurt hij met korte stappen. Het spel opent de kist bij contact. De bot kiest dan de upgrade en wacht op de nieuwe prijs. Hij hergebruikt de laatste Gold- en prijsmeting maximaal vijftien seconden. Onder 72% gezondheid neemt de bot afstand tot de gezondheid minstens 90% is. De log bevat onder andere `cache_budget`, `cache_seek`, `cache_stuck` en `cache_opened`.
+Als er geen actief gevecht of gevaar is en `Gold ≥ cacheprijs`, kiest de bot uit de twee dichtstbijzijnde kisten een veilige route. Na een korte uitwijking herkent hij tot tien seconden lang dezelfde kist aan haar plek als ZoneGuide die nog ziet. Hij wisselt als de andere route duidelijk korter is of als hij een blokkade ziet. Op vrij terrein kan hij tijdens een kleine stuurcorrectie al naar de kist lopen. Dichtbij stuurt hij met korte stappen.
+
+Het spel opent de kist bij contact. De bot kiest dan de upgrade en wacht op de nieuwe prijs. Hij hergebruikt de laatste Gold- en prijsmeting maximaal vijftien seconden. Onder 88% gezondheid neemt de bot afstand tot hij minstens 95% heeft. De log bevat onder andere `cache_budget`, `cache_seek`, `cache_stuck` en `cache_opened`.
 
 ### Spreuken en uitrusting
 
@@ -74,7 +76,11 @@ In `events.jsonl` vermeldt elke `card`-regel de spelklok en de gekozen kaart. Ve
 
 ### Eén tegenstander tegelijk
 
-ZoneGuide volgt één elite, actieve bewaker of baas aan de hand van de unieke code voor dat leven. Hierbij hebben levende getimede bazen voorrang zodra het vorige gevecht is afgerond. Een andere levensbalk of een korte onderbreking door gevaar wisselt het doel niet. De bot probeert op ongeveer 12 meter te bewegen en neemt meer afstand bij weinig gezondheid of een vluchtwaarschuwing. Het spel kiest zelf de doelwitten van automatische spreuken. Gebiedsaanvallen kunnen daardoor andere vijanden raken.
+ZoneGuide volgt één elite, actieve bewaker of baas aan de hand van de unieke code voor dat leven. Hierbij hebben levende getimede bazen voorrang zodra het vorige gevecht is afgerond. Een andere levensbalk of een korte onderbreking door gevaar wisselt het doel niet. Het spel kiest zelf de doelwitten van automatische spreuken. Gebiedsaanvallen kunnen daardoor andere vijanden raken.
+
+De bot houdt normaal ongeveer 12 meter afstand. Hij kiest 14 meter als in minstens twee van de laatste drie afgeronde runs in dezelfde zone de laatste klap een melee-aanval was. Hij beoordeelt dat opnieuw bij elke start. Twee metingen van hetzelfde doel laten zien hoe snel de afstand afneemt. De bot kijkt daarmee tot 0,8 seconde vooruit, met maximaal 5 meter extra marge. Bij dreigend contact kan hij al bij volle gezondheid uitwijken. De log vermeldt dan `approach_warning`. Voor gewone vijanden zonder positie gebruikt hij nog steeds het spelbeeld.
+
+Zodra een waarschuwing verdwijnt en de gezondheid minstens 95% is, kan de bot na de eerste uitwijking een bocht langs recente totems maken. Na zware schade houdt hij eerst de volledige vluchttijd aan. In `summary.json` staat onder `combat` de gekozen richtafstand, het aantal naderingswaarschuwingen en de gemiddelde afstand tot de laatste totem tijdens gemeten gevechtsbewegingen. Onder `totems` staat de afstand tussen opeenvolgende plaatsingen.
 
 Zonder ZoneGuide zoekt de bot na zes seconden zonder levensbalk verder naar dezelfde herkende naam tot een nieuwe melding de dood bevestigt. Als de tekstherkenning die melding mist, kan dit zoeken lang duren. Een onbekende levensbalk zonder herkenbare naam kan de bot alleen kort volgen.
 

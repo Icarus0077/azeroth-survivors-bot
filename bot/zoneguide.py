@@ -124,6 +124,25 @@ ARCS = tuple((round(math.cos(math.radians(a)), 10), round(math.sin(math.radians(
              for a in (0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180))
 
 
+def melee_zones(reports: object) -> frozenset[str]:
+    """Only widen the orbit after repeated confirmed melee deaths in that zone."""
+    recent: dict[str, list[bool]] = {}
+    if isinstance(reports, list):
+        for report in reversed(reports):
+            if not isinstance(report, dict) or report.get("outcome") not in ("victory", "defeat"):
+                continue
+            zone = report.get("zone")
+            if not zone or zone not in ZONES:
+                continue
+            outcomes = recent.setdefault(zone, [])
+            if len(outcomes) >= 3:
+                continue
+            cause = report.get("defeat_cause")
+            outcomes.append(report["outcome"] == "defeat" and isinstance(cause, dict)
+                            and cause.get("attack") == "Melee")
+    return frozenset(zone for zone, deaths in recent.items() if sum(deaths) >= 2)
+
+
 @dataclass
 class Guide:
     goal: int = 100
@@ -135,6 +154,8 @@ class Guide:
         boundary_radius=19, obstacle_radius=11))
     bypass_position: Point | None = None
     bypass_until: float = 0
+    pursued_cache: Point | None = None
+    pursuit_until: float = 0
     orbit: int = 1
     gaps: deque[float] = field(default_factory=lambda: deque(maxlen=6))
     # ZoneGuide publishes the latest cast, not an exact list of live radii.
@@ -146,20 +167,50 @@ class Guide:
     _stall_origin: Point | None = None
     _stall_at: float = float("-inf")
     _stall_tick: int | None = None
+    cautious_zones: frozenset[str] = frozenset()
+    closing_m: float = 0.
+    _continuous: bool = False
 
     @classmethod
     def from_memory(cls, data: dict) -> Guide:
         goals = data.get("user_goals")
         if not isinstance(goals, dict):
-            return cls()
+            goals = {}
         goal = goals.get("totems_per_run")
         spacing = goals.get("totem_spacing_meters")
         return cls(goal if type(goal) is int and 0 < goal <= 65535 else 100,
-                   spacing if type(spacing) in (float, int) and 0 < spacing <= 30 else 5)
+                   spacing if type(spacing) in (float, int) and 0 < spacing <= 30 else 5,
+                   cautious_zones=melee_zones(data.get("runs")))
+
+    def combat_range(self, sample: Reading) -> float:
+        return 14. if sample.zone in self.cautious_zones else 12.
+
+    def _closing_distance(self, sample: Reading) -> float:
+        """Extrapolate the shrinking gap for at most one screen read."""
+        old = self.last
+        if (not old or not sample.kind or not sample.target or not old.target
+                or (sample.zone, sample.kind, sample.serial) != (old.zone, old.kind, old.serial)):
+            return 0.
+        # The HUD counts tenths of a game second and wraps every 25.6 s.
+        ticks = (sample.tick - old.tick) % 256
+        if not 2 <= ticks <= 18:
+            return 0.
+        gain = math.hypot(*old.target) - math.hypot(*sample.target)
+        speed = gain * 10 / ticks
+        if gain < .75 or not 1.5 <= speed <= 18:
+            return 0.
+        return min(5., .8 * speed)
+
+    def incoming(self, sample: Reading | None) -> bool:
+        return bool(sample and sample is self.last and sample.target and self.closing_m
+                    and math.hypot(*sample.target) - self.closing_m < self.combat_range(sample) - 3)
 
     def observe(self, sample: Reading | None, now: float) -> Reading | None:
+        self.closing_m = 0.
+        continuous, self._continuous = self._continuous, False
         if sample is None:
             return None
+        last_change = self.changed_at
         if self.last is None or sample.tick != self.last.tick:
             self.changed_at = now
         elif now - self.changed_at > 1.5:
@@ -174,7 +225,8 @@ class Guide:
             sample.last_totem == (0, 0) and math.hypot(*self.last.position) > 16)
         reset_casts = (self.last and sample.totems + self._totem_offset < self.last.totems
                        and (not sample.serial or sample.totems > 0))
-        if self.last and (reset_target or reset_position or reset_casts):
+        reset = reset_target or reset_position or reset_casts
+        if self.last and reset:
             # On the first packet of a restarted HUD the active group is
             # included again. Use it as the new baseline, not as fresh casts.
             self._totem_offset = self.last.totems - sample.totems
@@ -184,6 +236,7 @@ class Guide:
             self.terrain.reset()
             self.casts.clear()
             self.bypass_position = None
+            self.pursued_cache = None
             self._stall_origin = None
         if self._stall_origin is not None and math.dist(sample.position, self._stall_origin) >= 2.5:
             # Leaving and coming back to the same log is a new approach.
@@ -199,6 +252,9 @@ class Guide:
                     self.casts.append((now, (sample.position[0]+tx, sample.position[1]+ty)))
         sample = replace(sample, totems=total,
                          kills=sample.kills+self._kill_offset, serial=sample.serial+self._serial_offset)
+        if continuous and not reset and 0 <= now - last_change <= 2:
+            self.closing_m = self._closing_distance(sample)
+        self._continuous = True
         self.last = sample
         self.terrain.x, self.terrain.y = sample.position
         return sample
@@ -248,8 +304,18 @@ class Guide:
             # spawn alone is not proof that an outlying chest is unsafe.
             bearing = relative(vec, heading)
             extra = max(0., math.hypot(*position) - max(36., math.hypot(*sample.position)))
-            routes.append((bearing.distance + extra, bearing))
-        return min(routes, key=lambda route: route[0])[1] if routes else None
+            # A sidestep often swaps nearest and alternate. Keep pursuing the
+            # same physical chest only when the HUD still shows a safe route
+            # and the alternative offers little improvement.
+            same = (self.pursued_cache is not None and now < self.pursuit_until
+                    and math.dist(self.pursued_cache, position) < 1.5)
+            bonus = min(5., .2 * bearing.distance) if same and not extra else 0.
+            routes.append((bearing.distance + extra - bonus, bearing, position))
+        if not routes:
+            return None
+        _, bearing, self.pursued_cache = min(routes, key=lambda route: route[0])
+        self.pursuit_until = now + 10
+        return bearing
 
     def blocked_chest(self, sample: Reading, now: float, bearing: CacheBearing | None = None,
                       heading: Point | None = None) -> None:
@@ -260,6 +326,7 @@ class Guide:
         if vector is not None:
             self.bypass_position = (sample.position[0] + vector[0], sample.position[1] + vector[1])
             self.bypass_until = now + 20
+            self.pursued_cache = None
 
     def _blocked(self, direction: Point, now: float,
                  navigation: NavigationMemory | None) -> bool:
@@ -371,13 +438,18 @@ class Guide:
     def course(self, sample: Reading, heading: Point, now: float,
                retreating: bool = False, escape: bool = False, *,
                navigation: NavigationMemory | None = None,
-               hazard: OrangeHazard = OrangeHazard()) -> CacheBearing | None:
+               hazard: OrangeHazard = OrangeHazard(), regroup: bool = False) -> CacheBearing | None:
         """Choose a reachable arc without switching the locked enemy."""
         distance = math.hypot(*sample.target) if sample.target else 0
         enemy = unit(sample.target) if distance else None
+        desired = self.combat_range(sample)
+        projected = distance - (self.closing_m if sample is self.last else 0.)
         urgent = (retreating or escape or hazard.risk or hazard.melee_side is not None
-                  or (enemy is not None and distance < 9))
-        spacing = None if urgent else self._spacing_path(sample, heading, now)
+                  or (enemy is not None and projected < desired - 3))
+        regroup = (regroup and escape and not retreating and not hazard.risk and not hazard.melee_side
+                   and sample.last_totem is not None and math.hypot(*sample.last_totem) <= 2.5 * self.spacing
+                   and not self.outward(sample, heading) and (not enemy or projected >= desired + 2))
+        spacing = self._spacing_path(sample, heading, now) if not urgent or regroup else None
         home = unit((-sample.position[0], -sample.position[1]))
         # This is a soft bias for *all* routes, not a fictional map boundary.
         # Near the outside it is cheaper to kite sideways than to keep
@@ -389,7 +461,7 @@ class Guide:
             if urgent:
                 preferred = (-x, -y)
             else:
-                radial = max(-1., min(1., (distance - 12) / 5))
+                radial = max(-1., min(1., (projected - desired) / 5))
                 side = self.orbit * math.sqrt(1 - radial**2)
                 preferred = (radial*x - side*y, radial*y + side*x)
         elif hazard.risk or hazard.melee_side:
@@ -416,13 +488,18 @@ class Guide:
             if self._blocked(path, now, navigation):
                 continue
             score = cosine
+            if regroup and spacing:
+                # Still escaping. Bend toward recent totems, never double
+                # back into a pack or close the gap to a locked opponent.
+                if dot(path, heading) >= -1e-6 and not self.outward(sample, path):
+                    score += 1.8 * (1 + dot(path, spacing))
             # Do not let a turn back to the centre send us into a boss.
             if enemy and not urgent:
                 approach = dot(path, enemy)
-                if distance < 14 and approach > .4:
+                if projected < desired + 2 and approach > .4:
                     continue
                 score -= abs(approach - radial)
-                if spacing and 10 <= distance <= 17:
+                if spacing and desired - 2 <= projected <= desired + 5:
                     # Keep fighting the same unit on the totem side of
                     # its orbit, without closing into melee range.
                     score += 2.5 * dot(path, spacing)

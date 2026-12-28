@@ -71,14 +71,17 @@ class EscapeWindow:
     """Do not chase again on the first heal after a burst of melee damage."""
     until: float = float("-inf")
     runner_visible: bool = False
+    direct_until: float = float("-inf")
 
     def damage(self, now: float, health: float | None, hit: bool) -> None:
         if health is not None and (hit or health < RETREAT_BELOW):
             duration = 6 if health <= .55 else 4 if hit else 2.5
             self.until = max(self.until, now + duration)
+            self.direct_until = max(self.direct_until, now + duration)
 
     def close_enemy(self, now: float) -> None:
         self.until = max(self.until, now + 2.5)
+        self.direct_until = max(self.direct_until, now + 1.5)
 
     def warning(self, now: float, reason: str | None) -> None:
         # A distant auto-target can remain selected while the player is safe.
@@ -86,10 +89,15 @@ class EscapeWindow:
         if reason and not (reason == "runner" and self.runner_visible):
             duration = {"last_stand": 6, "runner": 3, "reinforcements": 3}.get(reason, 4)
             self.until = max(self.until, now + duration)
+            self.direct_until = max(self.direct_until, now + (6 if reason == "last_stand" else 1.5))
         self.runner_visible = reason == "runner"
 
     def active(self, now: float) -> bool:
         return now < self.until
+
+    def can_regroup(self, now: float, health: float | None) -> bool:
+        """A healed player may curve toward nearby casts after a warning fades."""
+        return health is not None and health >= RESUME_AT and self.direct_until <= now < self.until
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,156 @@
+"""Replay combat, recovery and interrupted chest approaches across all maps."""
+
+from dataclasses import replace
+import math
+import unittest
+from unittest.mock import Mock, patch
+
+from bot.hazards import EscapeWindow, OrangeHazard
+from bot.keyboard import VK
+from bot.minimap import CacheBudget
+from bot.movement import Movement
+from bot.terrain import WaterEstimate
+from bot.zoneguide import ARCS, Guide, Reading, ZONES, dot
+
+
+EAST = (1, 0)
+BASE = Reading(None, None, 0, 0, 0, None, None, (0, 0), 0,
+               None, None, None, 65535, None, 0)
+
+
+class AdaptiveRoutes(unittest.TestCase):
+    def test_only_recent_finished_runs_in_the_same_zone_adjust_range(self):
+        death = {"zone": "Feralas", "outcome": "defeat", "defeat_cause": {"attack": "Melee"}}
+        win = {"zone": "Feralas", "outcome": "victory"}
+        history = [death, win, dict(death, zone="Elwynn Forest"), death, None, {},
+                   dict(death, outcome="timeout"), dict(death, outcome="stopped_f8")]
+        guide = Guide.from_memory({"runs": history})
+        self.assertEqual(guide.cautious_zones, {"Feralas"})
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                foe = replace(BASE, zone=zone, kind="elite", target=(13, 0))
+                route = guide.course(foe, EAST, 1)
+                self.assertEqual(route.forward < 0, zone == "Feralas")
+        # One of the two defeats is now older than the last three results.
+        self.assertFalse(Guide.from_memory({"runs": history + [win]}).cautious_zones)
+        self.assertFalse(Guide.from_memory({"runs": [death, dict(death, defeat_cause=None)]}).cautious_zones)
+
+    def test_predict_closing_gap_across_tick_wrap_without_switching_targets(self):
+        for zone in ZONES[1:]:
+            for kind in ("elite", "guardian", "boss", "finalBoss"):
+                with self.subTest(zone=zone, kind=kind):
+                    guide = Guide()
+                    foe = replace(BASE, zone=zone, kind=kind, serial=3, target=(17, 0), tick=250)
+                    guide.observe(foe, 1)
+                    close = guide.observe(replace(foe, target=(12.5, 0), tick=4), 2)
+                    self.assertTrue(guide.incoming(close))
+                    self.assertAlmostEqual(guide.closing_m, 3.6)
+                    self.assertLess(guide.course(close, EAST, 2).forward, -.9)
+                    self.assertEqual(guide.last.serial, 3)
+                    far = guide.observe(replace(foe, tick=14), 3)
+                    self.assertFalse(guide.incoming(far))
+                    self.assertGreater(guide.course(far, EAST, 3).forward, .9)
+
+    def test_no_prediction_from_another_life_reset_stale_or_noisy_measurement(self):
+        foe = replace(BASE, zone="Feralas", kind="boss", serial=4, target=(17, 0), tick=4,
+                      position=(23, 0), totems=60)
+        close = replace(foe, target=(12, 0), tick=14)
+        for sample, now in ((replace(close, serial=5), 2), (replace(close, zone="Duskwood"), 2),
+                            (replace(close, position=(0, 0), last_totem=(0, 0)), 2),
+                            (replace(close, tick=4), 1.1), (replace(close, tick=6), 1.2),
+                            (replace(close, target=(16.75, 0)), 2), (close, 5), (None, 2)):
+            with self.subTest(sample=sample, now=now):
+                guide = Guide()
+                guide.observe(foe, 1)
+                self.assertFalse(guide.incoming(guide.observe(sample, now)))
+                self.assertEqual(guide.closing_m, 0)
+        guide = Guide()
+        guide.observe(foe, 1)
+        guide.observe(None, 1.4)
+        self.assertFalse(guide.incoming(guide.observe(close, 2)))
+
+    def test_regroup_only_after_a_clear_interval_without_damage(self):
+        window = EscapeWindow()
+        window.warning(1, "attack")
+        self.assertFalse(window.can_regroup(2, 1.))
+        self.assertFalse(window.can_regroup(3, None))
+        self.assertFalse(window.can_regroup(3, .94))
+        self.assertTrue(window.can_regroup(3, .95))
+        window.close_enemy(3)
+        self.assertFalse(window.can_regroup(4, 1.))
+        window.damage(4, .45, True)
+        self.assertFalse(window.can_regroup(9, 1.))
+        self.assertTrue(window.active(9))
+        self.assertFalse(window.active(10))
+
+    def test_safe_arc_near_totems_never_preempts_a_new_attack_or_edge(self):
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                guide = Guide()
+                player = replace(BASE, zone=zone, last_totem=(0, 5), cooldown=.5)
+                curve = guide.course(player, EAST, 1, escape=True, regroup=True)
+                end = (5 * curve.forward, 5 * curve.right)
+                self.assertAlmostEqual(math.dist(end, player.last_totem), 5)
+                self.assertGreater(curve.forward, 0)
+                danger = OrangeHazard(melee_side="right")
+                self.assertLess(guide.course(player, EAST, 2, escape=True, regroup=True,
+                                             hazard=danger).right, 0)
+                boss = replace(player, kind="boss", target=(0, 8))
+                self.assertLess(guide.course(boss, EAST, 2, escape=True, regroup=True).right, -.9)
+                guide.terrain.remember((0, 1), "A", 2, boundary=True)
+                self.assertLessEqual(guide.course(player, EAST, 3, escape=True, regroup=True).right, 0)
+
+    def test_resume_same_cache_only_if_safe_affordable_visible_and_competitive(self):
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                guide, wallet = Guide(), CacheBudget(30, 30, 1)
+                a = replace(BASE, zone=zone, cache=(15, 0), alternate=(0, 16))
+                b = replace(a, position=(0, 2), cache=(0, 14), alternate=(15, -2))
+                self.assertEqual(guide.chest(a, EAST, 1, wallet, 1).forward, 15)
+                self.assertIsNone(guide.chest(b, EAST, 2, wallet, .5))
+                self.assertEqual(guide.chest(b, EAST, 6, wallet, 1).forward, 15)
+                self.assertIsNone(guide.chest(replace(b, kind="elite"), EAST, 7, wallet, 1))
+                closer = replace(b, cache=(0, 4))
+                self.assertEqual(guide.chest(closer, EAST, 8, wallet, 1).right, 4)
+                guide.terrain.remember((0, 1), "D", 8, boundary=True)
+                self.assertEqual(guide.chest(b, EAST, 9, wallet, 1).forward, 15)
+                self.assertIsNone(guide.chest(replace(b, alternate=None), EAST, 10, wallet, 1))
+                self.assertIsNone(guide.chest(b, EAST, 17, wallet, 1))
+                wallet.observe(29, 30, 18)
+                self.assertIsNone(guide.chest(b, EAST, 19, wallet, 1))
+                wallet.observe(30, 30, 20)
+                guide.terrain.reset()
+                self.assertEqual(guide.chest(b, EAST, 21, wallet, 1).right, 14)
+
+    def test_curves_stay_clear_of_a_known_edge_and_the_boss_from_all_angles(self):
+        for heading in ARCS:
+            for dx, dy in ARCS:
+                guide = Guide()
+                player = replace(BASE, kind="boss", position=(37.5, 0), target=(20*dx, 20*dy),
+                                 last_totem=(0, 5), cooldown=.6)
+                guide.observe(player, 0)
+                guide.terrain.remember(EAST, "A", 0, boundary=True)
+                route = guide.course(player, heading, 1, escape=True, regroup=True)
+                self.assertIsNotNone(route)
+                x, y = heading
+                path = (route.forward*x - route.right*y, route.forward*y + route.right*x)
+                self.assertLessEqual(dot(path, player.target), 1e-6)
+                self.assertIsNone(guide.terrain.avoid(path, 1))
+                if route != guide.course(player, heading, 1, escape=True):
+                    self.assertGreaterEqual(route.forward, -1e-6)
+                    self.assertFalse(guide.outward(player, path))
+
+    def test_short_moving_cache_correction_needs_clear_healthy_approach(self):
+        dry = WaterEstimate(False, 0, 0, 0, 0)
+        for vec, hp, outward, forward in (((15, 8), 1., False, True), ((15, 8), .90, False, False),
+                                          ((15, 8), 1., True, False), ((5, 4), 1., False, False),
+                                          ((5, 15), 1., False, False)):
+            move, keys = Movement(1), Mock()
+            cache = Guide().chest(replace(BASE, cache=vec), EAST, 1, CacheBudget(30, 20, 1), hp)
+            with self.subTest(vec=vec, hp=hp, outward=outward), patch.object(move, "_wait", return_value=None):
+                action = move.step(keys, False, dry, cache, health=hp, guided=True, outward=outward)
+                self.assertEqual(action, "cache_seek")
+                self.assertEqual(VK["W"] in [c.args[0] for c in keys.hold.call_args_list], forward)
+                self.assertEqual(move.walked_forward, forward)
+                if forward:
+                    keys.release.assert_any_call(VK["W"])

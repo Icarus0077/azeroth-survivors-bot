@@ -194,7 +194,12 @@ def main() -> None:
                     danger_frames.append((captured_at, image))
                 # Walking and totem turns continue through OCR. Interrupt them
                 # as soon as the current frame shows an unsafe path.
-                danger = orange.risk or hit or contact
+                incoming = fast_health is not None and guide.incoming(sample)
+                if incoming:
+                    log("approach_warning", zone=sample.zone, target=sample.kind, serial=sample.serial,
+                        distance_m=round(math.hypot(*sample.target), 2),
+                        closing_m=round(guide.closing_m, 2), health=fast_health)
+                danger = orange.risk or hit or contact or incoming
                 terrain_risk = (water.risk or water.surrounded or building.inside or building.turn_away
                                 or building.obstacle_turn or outward or blocked_step is not None
                                 or (sample and heading and guide.guard(sample, heading, navigation, captured_at)))
@@ -246,7 +251,7 @@ def main() -> None:
                             health=last_health, zone=boss_route.zone, game_seconds=last_game_seconds)
                     quick_result = movement.step(keyboard, False, water, None, building,
                                                  orange=orange, health=last_health, heading=heading,
-                                                 course=dodge, escape=flight.active(quick_now),
+                                                 course=dodge, escape=incoming or flight.active(quick_now),
                                                  outward=outward,
                                                  avoidance=guard, guided=bool(sample),
                                                  rear_blocked=guide.rear_blocked(sample, heading, navigation, quick_now))
@@ -299,7 +304,8 @@ def main() -> None:
                               "ZoneGuide niet gezien. Alleen beeldherkenning, zonder kistposities en totemtelling.",
                               flush=True)
                     last_guide_status = bool(sample)
-                    log("zone_guide", active=bool(sample), zone=boss_route.zone)
+                    log("zone_guide", active=bool(sample), zone=boss_route.zone,
+                        combat_range_m=guide.combat_range(sample) if sample else None)
                 if observation.health is not None:
                     if observation.state == "playing" and last_state != "playing":
                         health_window.observe(captured_at, observation.health)
@@ -358,6 +364,7 @@ def main() -> None:
                         cache_recorded = True
                     if observation.state == "treasure":
                         cache_budget.invalidate()
+                        guide.pursued_cache = None
                 if now - last_snapshot >= 30:
                     image.save(run_dir / f"frame-{int(now-start):04d}.png")
                     log("frame", elapsed=round(now-start, 1), timer=observation.timer,
@@ -465,7 +472,7 @@ def main() -> None:
                     flight.close_enemy(now)
                     log("melee_warning", side=orange.melee_side, fast=False,
                         health=last_health, zone=boss_route.zone, game_seconds=last_game_seconds)
-                escape = flight.active(now)
+                escape = incoming or flight.active(now)
                 cache = None
                 if sample and heading and not escape:
                     cache = guide.chest(sample, heading, now, cache_budget, last_health, navigation)
@@ -577,7 +584,8 @@ def main() -> None:
                     retreat = (last_health is not None and last_health < RETREAT_BELOW) or (
                         movement.retreating and (last_health is None or last_health < RESUME_AT))
                     course = guide.course(sample, heading, now, retreat, escape=escape,
-                                          navigation=navigation, hazard=orange)
+                                          navigation=navigation, hazard=orange,
+                                          regroup=not incoming and flight.can_regroup(now, observation.health))
                 lair = None
                 if not guide.last and not focus_enemy and not boss_due and not movement.retreating:
                     # Without ZoneGuide the red flag can guide exploration,

@@ -145,6 +145,8 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     errors: list[str] = []
     totems = None
     gaps = []
+    combat_range = None
+    fight_totem_distances = []
     confirmed_kills = 0
     jump_attempts = 0
     opened_caches: set[tuple[int, int, int]] = set()
@@ -168,6 +170,12 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
                         continue
                     opened_caches.add(purchase)
             counts[kind] = counts.get(kind, 0) + 1
+            if kind == "zone_guide" and record.get("active") and record.get("combat_range_m") in (12, 14):
+                combat_range = record["combat_range_m"]
+            if kind == "steering" and record.get("target"):
+                distance = record.get("last_totem_m")
+                if isinstance(distance, (int, float)) and 0 <= distance < 31.75:
+                    fight_totem_distances.append(distance)
             if kind == "obstacle_recovery" and record.get("action") == "obstacle_jump":
                 jump_attempts += 1
             if kind == "totems" and type(record.get("estimated")) is int:
@@ -245,6 +253,11 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     if errors:
         issues.append("De besturing meldde een fout; zie de foutmelding in de runlog.")
     return {"run": log_path.parent.name, "zone": zone, "outcome": outcome,
+            "combat": {"target_range_m": combat_range, "approach_warnings": counts.get("approach_warning", 0),
+                       "totem_samples": len(fight_totem_distances),
+                       "mean_distance_to_last_totem_m": (
+                           round(sum(fight_totem_distances) / len(fight_totem_distances), 2)
+                           if fight_totem_distances else None)},
             "totems": totems, "confirmed_focus_kills": confirmed_kills,
             "game_seconds": game_seconds, "elapsed_seconds": round(elapsed, 1),
             "boundary_warnings": boundary_warnings, "obstacle_stalls": obstacle_stalls,
