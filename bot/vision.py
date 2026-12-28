@@ -62,19 +62,30 @@ def hud_health_fraction(image: Image.Image) -> float | None:
     The purple current/max counter at the bottom of the screen is experience,
     not health. A visible blue mana bar guards against dimmed choice overlays.
     """
-    rgb = np.asarray(image.convert("RGB")).astype(np.int16)
-    height, width = rgb.shape[:2]
-    left = round(width * 140 / 1727)
-    right = round(width * 307 / 1727)
-    health_rows = rgb[round(height * 172 / 1371):round(height * 179 / 1371), left:right]
-    mana_rows = rgb[round(height * 190 / 1371):round(height * 194 / 1371), left:right]
+    # The portrait can resize mid-run. At 1727 px we have seen the bars
+    # span both 115..264 and 136..311. A fixed crop reads grass as HP.
+    width, height = image.size
+    sx, sy = width / 1727, height / 1371
+    x0, y0 = round(95 * sx), round(172 * sy)
+    hud = np.asarray(image.crop((x0, y0, round(345 * sx), round(194 * sy))).convert("RGB"))
+    health_rows = hud[:round(179 * sy) - y0]
+    mana_rows = hud[round(190 * sy) - y0:]
     if health_rows.size == 0 or mana_rows.size == 0:
         return None
     blue = ((mana_rows[:, :, 2] > 55) &
             (mana_rows[:, :, 2] > mana_rows[:, :, 0] * 1.3) &
             (mana_rows[:, :, 2] > mana_rows[:, :, 1] * 1.3))
-    if blue.mean() < .5:
+    # Locate a continuous mana strip. Never normalize health against a
+    # partially obscured strip or blue scenery beyond the portrait.
+    edges = np.flatnonzero(np.diff(np.r_[False, blue.mean(axis=0) > .5, False]))
+    spans = [(left, right) for left, right in edges.reshape(-1, 2)
+             if left > 0 and right < hud.shape[1]
+             and 1.15 * (x0 + left) <= right - left <= 1.4 * (x0 + left)]
+    if len(spans) != 1:
         return None
+    left, right = spans[0]
+    rim = round(2 * sx)  # Darkened corners on the green bar.
+    health_rows = health_rows[:, left + rim:right - rim]
     green = ((health_rows[:, :, 1] > 55) &
              (health_rows[:, :, 1] > health_rows[:, :, 0] * 1.3) &
              (health_rows[:, :, 1] > health_rows[:, :, 2] * 1.3))
@@ -187,6 +198,11 @@ class Vision:
         cards = self._cards(lines) if state in ("level_up", "treasure") else ()
         active = boss_bar_visible(image) if state == "playing" else False
         lines_tuple = tuple(lines)
+        if state == "level_up":
+            for card in cards:
+                if (not card.is_new and canonical_spell(card.name) == "healing wave"
+                        and not _changes(_card_text(card, lines_tuple))):
+                    lines_tuple += self._healing_bonus(image, card)
         if state in ("defeat", "victory"):
             timer = survived_timer(lines_tuple) or timer
         health = hud_health_fraction(image) if state == "playing" else None
@@ -194,6 +210,21 @@ class Vision:
         return Observation(state, lines_tuple, cards, health,
                            timer, active, priority_foe_name(lines_tuple) if active else None,
                            gold, cache_cost)
+
+    def _healing_bonus(self, image: Image.Image, card: Card) -> tuple[TextLine, ...]:
+        """Retry a missing Healing Wave modifier at native resolution."""
+        w, h = image.size
+        x, y = round((card.x - .092) * w), round(.574 * h)
+        region = image.crop((x, y, round((card.x + .092) * w), round(.653 * h)))
+        result = self.ocr(np.asarray(region))
+        if result.txts is None:
+            return ()
+        # Do not infer the sign of a cooldown change or include base text.
+        return tuple(TextLine(str(text), (x + float(np.mean(box[:, 0]))) / w,
+                              (y + float(np.mean(box[:, 1]))) / h, float(score))
+                     for box, text, score in zip(result.boxes, result.txts, result.scores)
+                     if score >= .8 and any(effect.startswith(("cooldown", "healing"))
+                                            for _, effect in _changes(str(text).lower())))
 
     @staticmethod
     def _cards(lines: list[TextLine]) -> tuple[Card, ...]:
@@ -496,5 +527,9 @@ def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...],
             + score(pair[0])
         ))[0]
     remaining = [card for card, item in identified if allowed(item)] or list(cards)
+    # Avoid giving up an existing item for an unrequested swap when a
+    # separate slot is still open. Explicit favorites above keep priority.
+    if any(re.search(r"takes a (?:ring|trinket|amulet) slot", _card_text(c, lines)) for c in remaining):
+        remaining = [c for c in remaining if "replaces" not in _card_text(c, lines)] or remaining
     legendary = [card for card in remaining if card.rarity == "LEGENDARY" and card.name != "UNKNOWN"]
     return max(legendary or remaining, key=score)

@@ -1,10 +1,12 @@
 """Use the visible change in stats when comparing worn and new treasure."""
 
 import unittest
+from unittest.mock import Mock, patch
 
+import numpy as np
 from PIL import Image, ImageDraw
 
-from bot.vision import (Card, TextLine, choose_card, choose_treasure,
+from bot.vision import (Card, TextLine, Vision, choose_card, choose_treasure,
                         hud_health_fraction, preferred_jewelry)
 
 
@@ -50,6 +52,16 @@ class TreasureTests(unittest.TestCase):
     def test_cooldown_and_area_do_not_displace_legendary(self):
         self.assertEqual(self.pick("-20% cooldowns +30% area of effect", "+5% max health",
                                    rarities=("EPIC", "LEGENDARY")), 2)
+
+    def test_fill_free_slot_before_discarding_an_amulet_unless_requested(self):
+        talisman = Card(1, "Amulet of Vek'nilash", "EPIC", False, .28, .54)
+        trinket = Card(2, "Insignia of the Horde", "COMMON", False, .50, .54)
+        lines = (TextLine("Your spells: +1 target +5% damage", .28, .6, 1),
+                 TextLine("Replaces Jeklik's Opaline Talisman", .28, .72, 1),
+                 TextLine("Takes a trinket slot · 2/2", .50, .72, 1))
+        self.assertEqual(choose_treasure((talisman, trinket), lines), trinket)
+        favorite = Card(1, "The Eye of Hakkar", "EPIC", False, .28, .54)
+        self.assertEqual(choose_treasure((favorite, trinket), lines), favorite)
 
     def test_duration_counts_only_the_increase_on_worn_items(self):
         self.assertEqual(self.pick("+ 30% spell duration", "+18% damage"), 1)
@@ -108,6 +120,28 @@ class LevelUpTests(unittest.TestCase):
         lines = (TextLine(area, .28, .61, 1), TextLine(healing, .50, .61, 1),
                  TextLine(cooldown, .72, .61, 1))
         return choose_card(self.cards, .90, self.full_build, lines).name
+
+    def test_reread_only_unreadable_healing_bonus_in_feralas_level_27(self):
+        image = Image.new("RGB", (1727, 1371))
+        def result(*texts):
+            return Mock(txts=[t for t, _, _ in texts], scores=[.98] * len(texts),
+                        boxes=[np.array([[x, y]] * 4) for _, x, y in texts])
+        for bonus in ("llo w-", "-6% cooldown"):
+            with self.subTest(bonus=bonus), patch("bot.vision.RapidOCR") as engine:
+                # Full screen text is read at 75% scale. The retry sees only
+                # the left card's bonus, at the screenshot's native scale.
+                engine.return_value.side_effect = [
+                    result(("LEVEL UP", 647, 310), ("UNCOMMON", 366, 533),
+                           ("Healing Wave", 366, 555), ("Rank 12 » 13", 366, 576),
+                           (bonus, 366, 613), ("COMMON", 928, 544),
+                           ("Magma Totem", 928, 565), ("-6% cooldown", 928, 619)),
+                    result(("-6% cooldown", 159, 30)),
+                ]
+                obs = Vision().observe(image)
+                self.assertEqual(len(obs.cards), 2)
+                self.assertEqual(choose_card(obs.cards, 1., self.full_build, obs.lines,
+                                             game_seconds=446).name, "Healing Wave")
+                self.assertEqual(engine.return_value.call_count, 1 if bonus.startswith("-") else 2)
 
     def test_prefers_area_on_magma_totem(self):
         self.assertEqual(self.pick("+33% area", "-5% cooldown"), "Magma Totem")
@@ -308,3 +342,24 @@ class HealthReadingTests(unittest.TestCase):
 
     def test_dimmed_choice_overlay_has_no_health_reading(self):
         self.assertIsNone(hud_health_fraction(self.hud(0, dimmed=True)))
+
+    def test_portrait_resizes_during_play_and_grass_is_outside_the_bar(self):
+        # Both layouts occurred in the same Feralas run. The old crop read
+        # a full bar as 75% when the ground next to the portrait was dark.
+        for left, end in ((115, 265), (136, 312)):
+            for background in ((20, 20, 20), (35, 115, 24)):
+                for fill in (0, .35, .88, 1):
+                    with self.subTest(left=left, background=background, fill=fill):
+                        image = Image.new("RGB", (1727, 1371), background)
+                        draw = ImageDraw.Draw(image)
+                        draw.rectangle((left, 170, end - 1, 181), fill=(20, 28, 12))
+                        if fill:
+                            edge = left + round((end - left) * fill)
+                            draw.rectangle((left + 2, 170, edge - 1, 181), fill=(0, 180, 0))
+                        draw.rectangle((left, 185, end - 1, 197), fill=(0, 0, 165))
+                        self.assertAlmostEqual(hud_health_fraction(image), fill, delta=.015)
+
+    def test_partial_mana_bar_does_not_inflate_health(self):
+        image = self.hud(.5)
+        ImageDraw.Draw(image).rectangle((230, 190, 306, 193), fill=(0, 0, 0))
+        self.assertIsNone(hud_health_fraction(image))

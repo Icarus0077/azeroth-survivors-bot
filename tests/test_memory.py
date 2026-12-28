@@ -43,6 +43,15 @@ class BotMemoryTests(unittest.TestCase):
             self.assertTrue(goals[key])
         self.assertEqual(len(saved["runs"]), 1)
 
+    def test_old_log_repeated_amulet_prompt_counts_as_one_cache(self):
+        first = dict(kind="cache_opened", timer=365, gold_before=640, cost_before=86)
+        purchase = dict(first, gold_before=559, cost_before=116)
+        events = [first, {"kind": "state", "state": "playing"}, first, first, first,
+                  purchase, dict(purchase, timer=510), {"kind": "cache_opened"}]
+        log_path = self.root / "events.jsonl"
+        log_path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        self.assertEqual(diagnose_run(log_path)["cache_opened"], 4)
+
     def test_partial_memory_gains_missing_goals_without_losing_preferences_or_history(self):
         old = {"version": 1, "areas": {}, "runs": [{"run": "earlier"}],
                "user_goals": {"totems_per_run": 120, "custom": "keep"}}

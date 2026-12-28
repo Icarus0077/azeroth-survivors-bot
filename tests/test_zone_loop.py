@@ -67,6 +67,23 @@ class SoloRunTests(unittest.TestCase):
                     if warning == "health_warning":
                         self.assertTrue(any(e.get("fast") for e in events if e["kind"] == "critical_retreat"))
 
+    def test_one_cache_while_replacement_prompt_flickers_until_play_resumes(self):
+        playing = Observation("playing", (), (), 1., "06:05", False, gold=640, cache_cost=86)
+        treasure = replace(playing, state="treasure", timer=None, health=None,
+                           lines=(TextLine("Battleground Cache", .5, .28, 1),))
+        unreadable = replace(playing, timer=None, health=None, gold=None, cache_cost=None)
+        observations = [playing, treasure, unreadable, treasure, unreadable, treasure,
+                        replace(playing, timer="07:51", gold=1106, cache_cost=116),
+                        treasure, replace(playing, state="victory")]
+        base = Reading("Feralas", None, 0, 0, 0, None, (6, 0), (0, 0), 0,
+                       None, None, None, 4, None, 0)
+        frames = [base, None, None, None, None, None, replace(base, tick=10), None, None]
+        with tempfile.TemporaryDirectory() as root:
+            path, _ = self.run_frames(Path(root), frames, observations)
+            events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+            self.assertEqual([e["cost_before"] for e in events if e["kind"] == "cache_opened"], [86, 116])
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["cache_opened"], 2)
+
     def replay(self, root, zone):
         base = Reading(zone, None, 0, 0, 0, None, (10, 0), (0, 0), 0,
                        None, None, None, 4, None, 0)

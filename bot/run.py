@@ -89,6 +89,7 @@ def main() -> None:
     last_movement_result: str | None = None
     fast_dodge_armed = True
     cache_budget = CacheBudget()
+    cache_recorded = False
     last_cache_affordable: bool | None = None
     last_click = 0.0
     last_guide_status = None
@@ -268,6 +269,12 @@ def main() -> None:
                     if observation.state == "playing" and last_state != "playing":
                         health_window.observe(captured_at, observation.health)
                     last_health = observation.health
+                # The replacement dialog can flicker between "treasure" and
+                # "playing" without returning to the field. Count one cache
+                # until the live clock or wallet is visible again.
+                if observation.state == "playing" and (observation.timer is not None or (
+                        observation.gold is not None and observation.cache_cost is not None)):
+                    cache_recorded = False
                 if observation.state == "playing" and observation.gold is not None and observation.cache_cost is not None:
                     cache_budget.observe(observation.gold, observation.cache_cost, now)
                     affordable = cache_budget.affordable(now)
@@ -305,12 +312,13 @@ def main() -> None:
                     last_state = observation.state
                     if observation.state in ("level_up", "treasure"):
                         level_up_since = now
-                    if observation.state == "treasure" and any(
+                    if observation.state == "treasure" and not cache_recorded and any(
                             "BATTLEGROUND CACHE" in line.text.upper()
                             and .2 < line.x < .8 and .2 < line.y < .38
                             for line in observation.lines):
                         log("cache_opened", gold_before=cache_budget.gold, cost_before=cache_budget.cost,
                             timer=last_game_seconds)
+                        cache_recorded = True
                     if observation.state == "treasure":
                         cache_budget.invalidate()
                 if now - last_snapshot >= 30:

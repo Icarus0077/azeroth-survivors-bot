@@ -142,6 +142,7 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     gaps = []
     confirmed_kills = 0
     jump_attempts = 0
+    opened_caches: set[tuple[int, int, int]] = set()
     with log_path.open(encoding="utf-8") as source:
         for line in source:
             try:
@@ -153,6 +154,14 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
             kind = record.get("kind")
             if not isinstance(kind, str):
                 continue
+            if kind == "cache_opened":
+                # Older logs can repeat the same purchase while the player
+                # is still on the jewelry confirmation screen.
+                purchase = (record.get("timer"), record.get("gold_before"), record.get("cost_before"))
+                if all(type(value) is int for value in purchase):
+                    if purchase in opened_caches:
+                        continue
+                    opened_caches.add(purchase)
             counts[kind] = counts.get(kind, 0) + 1
             if kind == "obstacle_recovery" and record.get("action") == "obstacle_jump":
                 jump_attempts += 1
