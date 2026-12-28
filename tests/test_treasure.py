@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from bot.vision import (Card, TextLine, Vision, choose_card, choose_treasure,
-                        hud_health_fraction, preferred_jewelry)
+                        hud_health_fraction, preferred_jewelry, totem_extra_targets)
 
 
 class TreasureTests(unittest.TestCase):
@@ -121,11 +121,14 @@ class LevelUpTests(unittest.TestCase):
                  TextLine(cooldown, .72, .61, 1))
         return choose_card(self.cards, .90, self.full_build, lines).name
 
+    @staticmethod
+    def ocr_result(*texts):
+        return Mock(txts=[t for t, _, _ in texts], scores=[.98] * len(texts),
+                    boxes=[np.array([[x, y]] * 4) for _, x, y in texts])
+
     def test_reread_only_unreadable_healing_bonus_in_feralas_level_27(self):
         image = Image.new("RGB", (1727, 1371))
-        def result(*texts):
-            return Mock(txts=[t for t, _, _ in texts], scores=[.98] * len(texts),
-                        boxes=[np.array([[x, y]] * 4) for _, x, y in texts])
+        result = self.ocr_result
         for bonus in ("llo w-", "-6% cooldown"):
             with self.subTest(bonus=bonus), patch("bot.vision.RapidOCR") as engine:
                 # Full screen text is read at 75% scale. The retry sees only
@@ -142,6 +145,22 @@ class LevelUpTests(unittest.TestCase):
                 self.assertEqual(choose_card(obs.cards, 1., self.full_build, obs.lines,
                                              game_seconds=446).name, "Healing Wave")
                 self.assertEqual(engine.return_value.call_count, 1 if bonus.startswith("-") else 2)
+
+    def test_target_retry_recovers_a_missing_plus_only_when_visible_on_the_card(self):
+        for retry, expected in (("+1 targets", 1), ("1 target", 0), ("Hits 2 targets", 0)):
+            with self.subTest(retry=retry), patch("bot.vision.RapidOCR") as engine:
+                engine.return_value.side_effect = [
+                    self.ocr_result(("LEVEL UP", 647, 310), ("COMMON", 366, 533),
+                                    ("Searing Totem", 366, 555), ("1 targets", 366, 613),
+                                    ("COMMON", 928, 544), ("Magma Totem", 928, 565),
+                                    ("-6% cooldown", 928, 619)),
+                    self.ocr_result((retry, 159, 47)),
+                ]
+                obs = Vision().observe(Image.new("RGB", (1727, 1371)))
+                self.assertEqual(totem_extra_targets(obs.cards[0], obs.lines), expected)
+                self.assertEqual(choose_card(obs.cards, 1., self.full_build, obs.lines),
+                                 obs.cards[0] if expected else obs.cards[1])
+                self.assertEqual(engine.return_value.call_count, 2)
 
     def test_prefers_area_on_magma_totem(self):
         self.assertEqual(self.pick("+33% area", "-5% cooldown"), "Magma Totem")
@@ -176,6 +195,37 @@ class LevelUpTests(unittest.TestCase):
         lines = (TextLine("+1 targets", .28, .61, 1),
                  TextLine("+30% damage", .72, .61, 1))
         self.assertEqual(choose_card((totem, chain), .9, set(), lines), totem)
+
+    def test_totem_targets_beat_cooldown_and_legendary_damage_throughout_run(self):
+        for first, second in (("Magma Totem", "Searing Totem"), ("Searing Totem", "Magma Totem")):
+            cards = (Card(1, first, "COMMON", False, .28, .54),
+                     Card(2, second, "EPIC", False, .50, .54),
+                     Card(3, "Frost Shock", "LEGENDARY", False, .72, .54))
+            lines = (TextLine("+ 1 Target", .28, .61, 1),
+                     TextLine("-18% cooldown", .50, .61, 1),
+                     TextLine("+55% damage", .72, .61, 1))
+            for time, known, behind in ((20, {first.lower()}, False), (900, self.full_build, True)):
+                with self.subTest(totem=first, time=time):
+                    self.assertEqual(choose_card(cards, 1., known, lines, time, behind), cards[0])
+
+    def test_largest_target_gain_wins_then_shorter_cooldown(self):
+        magma = Card(1, "Magma Totem", "LEGENDARY", False, .28, .54)
+        searing = Card(2, "Searing Totem", "COMMON", False, .72, .54)
+        for left, right in (("+1 target -8% cooldown", "+2 additional targets"),
+                            ("+3 targets", "+4 extra targets"),
+                            ("+1 targets", "+1 target -4% cooldown")):
+            lines = (TextLine(left, .28, .61, 1), TextLine(right, .72, .61, 1))
+            self.assertEqual(choose_card((magma, searing), 1., self.full_build, lines), searing)
+
+    def test_healing_and_missing_preferred_spells_stay_ahead_of_target_upgrades(self):
+        totem = Card(1, "Searing Totem", "LEGENDARY", False, .28, .54)
+        heal = Card(2, "Healing Wave", "COMMON", False, .72, .54)
+        new = Card(2, "Magma Totem", "COMMON", True, .72, .54)
+        lines = (TextLine("+2 Targets", .28, .61, 1),)
+        self.assertEqual(choose_card((totem, new), 1., {"searing totem"}, lines), new)
+        self.assertEqual(choose_card((totem, heal), .31, self.full_build, lines), heal)
+        faster = lines + (TextLine("Rank 12 » 13 -6% cooldown", .72, .61, 1),)
+        self.assertEqual(choose_card((totem, heal), 1., self.full_build, faster), heal)
 
     def test_learns_missing_requested_spell_from_saved_arathi_choices(self):
         cards = (Card(1, "Healing Wave", "COMMON", True, .17, .54),

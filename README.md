@@ -68,7 +68,7 @@ Het spel plaatst Magma Totem en Searing Totem automatisch. De doelen in `artifac
 
 De schatting combineert wijzigingen in het aantal actieve totems met het opnieuw starten van cooldowns. `summary.json` bevat het geschatte totaal en de gemiddelde afstand tussen waargenomen plaatsingen. Gelijktijdige en gemiste plaatsingen kunnen de meting beïnvloeden. Zonder metingen staat er `null`.
 
-De bot probeert beide totemspreuken vroeg te leren. Zodra hij de kans krijgt om hun cooldown te verkorten, mag die verbetering voorgaan op een Legendary-aanvalskaart. Vanaf spelminuut 4, 8 en 12 krijgen kortere cooldowns en langere duur steeds meer gewicht. De `card`-regels in `events.jsonl` bevatten de spelklok voor controle van deze keuzes.
+Na genezing en het leren van de voorkeursvaardigheden kiest de bot bij Magma Totem en Searing Totem eerst de kaart die de meeste extra doelwitten geeft. Zo wint +2 van +1, ook als de andere kaart Legendary is. Bij gelijke aantallen kiest hij de kortere cooldown. Als geen van beide totems extra doelwitten krijgt, blijven kortere cooldowns belangrijk. Vanaf spelminuut 4, 8 en 12 krijgen kortere cooldowns en langere duur steeds meer gewicht. In `events.jsonl` vermeldt elke `card`-regel de spelklok en het aantal herkende extra doelwitten op de gekozen totemkaart (`totem_extra_targets`).
 
 ### Eén tegenstander tegelijk
 

@@ -40,6 +40,9 @@ _DEFAULT_USER_GOALS = {
     "health_loss": "Neem bij snel gezondheidsverlies eerder afstand, ook bij gewone vijanden.",
     "spell_priority": ("Geef Healing Wave en een kortere cooldown voor genezing extra voorrang. "
                        "Kies ook kortere cooldowns voor Magma Totem en Searing Totem."),
+    "totem_targets": ("Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "
+                      "+1 of meer extra doelwitten voor Magma Totem en Searing Totem. "
+                      "Kies de grootste bonus en bij gelijke aantallen de kortere cooldown."),
     "totem_status": ("Het aantal is een minimum per run en de afstand een richtwaarde. "
                      "Het spel plaatst totems automatisch. ZoneGuide schat het aantal en de afstand."),
     "caches": "Zoek kisten en open ze zodra Gold ≥ cacheprijs en de route veilig is.",

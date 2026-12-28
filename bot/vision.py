@@ -200,9 +200,15 @@ class Vision:
         lines_tuple = tuple(lines)
         if state == "level_up":
             for card in cards:
-                if (not card.is_new and canonical_spell(card.name) == "healing wave"
-                        and not _changes(_card_text(card, lines_tuple))):
-                    lines_tuple += self._healing_bonus(image, card)
+                if card.is_new:
+                    continue
+                name = canonical_spell(card.name)
+                column = _card_text(card, lines_tuple)
+                if name == "healing wave" and not _changes(column):
+                    lines_tuple += self._read_bonus(image, card, targets=False)
+                elif (name in TOTEM_SPELLS and not _extra_targets(column)
+                      and (not _changes(column) or "target" in column)):
+                    lines_tuple += self._read_bonus(image, card, targets=True)
         if state in ("defeat", "victory"):
             timer = survived_timer(lines_tuple) or timer
         health = hud_health_fraction(image) if state == "playing" else None
@@ -211,20 +217,23 @@ class Vision:
                            timer, active, priority_foe_name(lines_tuple) if active else None,
                            gold, cache_cost)
 
-    def _healing_bonus(self, image: Image.Image, card: Card) -> tuple[TextLine, ...]:
-        """Retry a missing Healing Wave modifier at native resolution."""
+    def _read_bonus(self, image: Image.Image, card: Card, *, targets: bool) -> tuple[TextLine, ...]:
+        """Retry an unreadable modifier on its own card at native resolution."""
         w, h = image.size
         x, y = round((card.x - .092) * w), round(.574 * h)
         region = image.crop((x, y, round((card.x + .092) * w), round(.653 * h)))
         result = self.ocr(np.asarray(region))
         if result.txts is None:
             return ()
-        # Do not infer the sign of a cooldown change or include base text.
+        def relevant(text: str) -> bool:
+            if targets:
+                return _extra_targets(text) > 0
+            return any(effect.startswith(("cooldown", "healing")) for _, effect in _changes(text))
+
         return tuple(TextLine(str(text), (x + float(np.mean(box[:, 0]))) / w,
                               (y + float(np.mean(box[:, 1]))) / h, float(score))
                      for box, text, score in zip(result.boxes, result.txts, result.scores)
-                     if score >= .8 and any(effect.startswith(("cooldown", "healing"))
-                                            for _, effect in _changes(str(text).lower())))
+                     if score >= .8 and relevant(str(text).lower()))
 
     @staticmethod
     def _cards(lines: list[TextLine]) -> tuple[Card, ...]:
@@ -278,11 +287,14 @@ def _spell_bonus_score(changes: list[tuple[float, str]]) -> float:
     return points
 
 
-def _extra_target_score(column: str) -> float:
+def _extra_targets(column: str) -> int:
     """Count explicit extra targets, never targets in a spell's base description."""
-    extra = sum(int(amount) for amount in re.findall(
-        r"(?<!\w)\+\s*(\d+)\s*(?:additional\s+)?targets?\b", column))
-    return min(120, extra * 50)
+    return sum(int(amount) for amount in re.findall(
+        r"(?<!\w)[+＋]\s*(\d+)\s*(?:(?:additional|extra)\s+)?targets?\b", column))
+
+
+def _extra_target_score(column: str) -> float:
+    return min(120, _extra_targets(column) * 50)
 
 
 def _level_up_stat_score(changes: list[tuple[float, str]]) -> float:
@@ -305,6 +317,12 @@ def _level_up_stat_score(changes: list[tuple[float, str]]) -> float:
 
 PREFERRED_SPELLS = ("healing wave", "magma totem", "frost shock", "searing totem")
 TOTEM_SPELLS = {"magma totem", "searing totem"}
+
+
+def totem_extra_targets(card: Card, lines: tuple[TextLine, ...]) -> int:
+    if canonical_spell(card.name) not in TOTEM_SPELLS:
+        return 0
+    return _extra_targets(_card_text(card, lines))
 
 
 def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None,
@@ -397,6 +415,14 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
                          and canonical_spell(card.name) in missing]
         if new_preferred:
             return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(canonical_spell(card.name)))
+    # Compare the actual number of extra targets before cooldown or rarity.
+    # The generic score is capped and cannot distinguish large bonuses.
+    multi = [(card, gain) for card in cards if (gain := totem_extra_targets(card, lines)) > 0]
+    if multi:
+        return max(multi, key=lambda pair: (
+            pair[1], cooldown_gain(_changes(_card_text(pair[0], lines))),
+            score(pair[0], include_rarity=False),
+        ))[0]
     # Do not wait for a late wave or a missed spacing goal to speed up casts.
     faster = [card for card in cards if canonical_spell(card.name) in TOTEM_SPELLS
               and cooldown_gain(_changes(_card_text(card, lines))) > 0]

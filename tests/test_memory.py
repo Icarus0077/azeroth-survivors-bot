@@ -39,7 +39,7 @@ class BotMemoryTests(unittest.TestCase):
         self.assertEqual(goals["zones"], "alle 13")
         self.assertEqual((goals["totems_per_run"], goals["totem_spacing_meters"]), (100, 5))
         for key in ("targeting", "combat_distance", "caches", "zone_boundaries",
-                    "totem_positioning", "health_loss", "group_attacks", "spell_priority"):
+                    "totem_positioning", "health_loss", "group_attacks", "spell_priority", "totem_targets"):
             self.assertTrue(goals[key])
         self.assertEqual(len(saved["runs"]), 1)
 

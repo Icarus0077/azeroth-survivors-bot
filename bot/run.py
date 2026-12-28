@@ -28,7 +28,8 @@ from bot.movement import Movement
 from bot.obstacles import ForwardProgress, NavigationMemory, ObstacleTracker, WaterStallTracker
 from bot.terrain import detect_water
 from bot.vision import (Vision, canonical_spell, choose_card, choose_treasure,
-                        hud_health_fraction, movement_in_chat, preferred_jewelry)
+                        hud_health_fraction, movement_in_chat, preferred_jewelry,
+                        totem_extra_targets)
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
                         find_game_window, game_is_foreground, restore_from_assistant_window)
 from bot.zoneguide import Guide, decode
@@ -366,6 +367,7 @@ def main() -> None:
                         item = preferred_jewelry(card, observation.lines) if observation.state == "treasure" else None
                         log("card", number=card.number, name=card.name, rarity=card.rarity,
                             screen=observation.state, item=item, game_seconds=last_game_seconds,
+                            totem_extra_targets=totem_extra_targets(card, observation.lines),
                             choices=[c.__dict__ for c in observation.cards])
                         if click_client(hwnd, round(image.width * card.x), round(image.height * card.y)):
                             if observation.state == "level_up" and card.name != "UNKNOWN":
