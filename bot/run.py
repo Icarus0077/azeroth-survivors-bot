@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from datetime import datetime
 import json
 import math
@@ -19,8 +20,8 @@ from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
 from bot.game_clock import GameClock
-from bot.hazards import (HealthWindow, RESUME_AT, RETREAT_BELOW,
-                         detect_orange_hazard, escape_warning)
+from bot.hazards import (EscapeWindow, HealthWindow, RESUME_AT, RETREAT_BELOW,
+                         detect_orange_hazard, escape_reason)
 from bot.minimap import CacheBudget, bank_turn, find_lair, map_heading, map_texture, map_translation
 from bot.memory import BotMemory, defeat_cause
 from bot.mouse import click_client
@@ -88,14 +89,15 @@ def main() -> None:
     previous_terrain = None
     last_relocalize = float("-inf")
     last_movement_result: str | None = None
-    fast_dodge_armed = True
+    fast_dodges = 0
+    danger_frames = deque(maxlen=4)
     cache_budget = CacheBudget()
     cache_recorded = False
     last_cache_affordable: bool | None = None
     last_click = 0.0
     last_guide_status = None
     last_position = None
-    escape_until = float("-inf")
+    flight = EscapeWindow()
     chat_cancelled = False
     outcome = "timeout"
     log("start", hwnd="background_brave" if isinstance(hwnd, CdpSession) else hwnd,
@@ -166,14 +168,15 @@ def main() -> None:
                 water = detect_water(image)
                 orange = detect_orange_hazard(image)
                 hit = False
+                contact = False
+                fast_health = None
                 if last_state == "playing":
                     fast_health = hud_health_fraction(image)
                     peak = health_window.observe(captured_at, fast_health)
                     hit = guide.quick_retreat(sample, peak, fast_health)
+                    contact = bool(fast_health is not None and orange.melee_side)
+                    flight.damage(captured_at, fast_health, hit)
                     if hit:
-                        # Remember the danger on frames reserved for full OCR
-                        # too, even when HP is still above the retreat threshold.
-                        escape_until = max(escape_until, captured_at + 3)
                         log("health_warning", health=fast_health, peak=peak,
                             target=sample.kind if sample else None, zone=boss_route.zone)
                     if fast_health is not None:
@@ -184,12 +187,19 @@ def main() -> None:
                                                sample.tick if sample else None,
                                                movement.walked_forward and last_state == "playing")
                 inland = None if building.inside else bank_turn(image)
+                # Keep the last few seconds of a dangerous fight locally. PNG
+                # encoding must not hold up the escape itself.
+                if (sample and fast_health is not None and fast_health < RETREAT_BELOW
+                        and (not danger_frames or captured_at - danger_frames[-1][0] >= .5)):
+                    danger_frames.append((captured_at, image))
                 # Walking and totem turns continue through OCR. Interrupt them
                 # as soon as the current frame shows an unsafe path.
-                unsafe = (orange.risk or hit or water.risk or water.surrounded or building.inside
-                          or building.turn_away or building.obstacle_turn or outward or blocked_step is not None
-                          or (sample and heading and guide.guard(sample, heading, navigation, captured_at)))
-                near_totems = bool(not unsafe and inland is None and captured_at >= escape_until
+                danger = orange.risk or hit or contact
+                terrain_risk = (water.risk or water.surrounded or building.inside or building.turn_away
+                                or building.obstacle_turn or outward or blocked_step is not None
+                                or (sample and heading and guide.guard(sample, heading, navigation, captured_at)))
+                unsafe = danger or terrain_risk
+                near_totems = bool(not unsafe and inland is None and not flight.active(captured_at)
                                    and sample and heading and guide.can_circle(sample, captured_at, navigation))
                 chest_in_view = sample and (sample.cache or sample.alternate)
                 if movement.totem_turn and (not near_totems or
@@ -197,30 +207,55 @@ def main() -> None:
                     keyboard.release_all()
                     movement.totem_turn = None
                 elif unsafe:
-                    keyboard.release(VK["W"])
-                # Boss ground warnings can resolve while OCR is still reading
-                # the screen. Dodge one frame immediately, then require a full
-                # observation before another fast dodge so menus stay readable.
-                if (fast_dodge_armed and last_state == "playing" and (orange.risk or hit)
+                    # The next full text read takes about a second. Keep an
+                    # existing forward escape only when this frame also clears it.
+                    maintain = (fast_dodges > 0 and not terrain_risk and inland is None
+                                and movement.walked_forward and last_state == "playing"
+                                and sample and heading and fast_health is not None
+                                and not escaping and movement.shore_direction is None
+                                and not movement.boundary_pending and not movement.boundary_phase
+                                and orange.melee_side != "centre" and orange.ahead_red < .10)
+                    onward = (guide.course(sample, heading, captured_at, escape=True,
+                                           navigation=navigation, hazard=orange) if maintain else None)
+                    if not onward or onward.forward < .9:
+                        keyboard.release(VK["W"])
+                # A wall can force a turn in place. Recheck the new heading
+                # immediately instead of waiting for OCR with no movement key
+                # held. Require fresh game ticks and a visible health bar for
+                # follow-ups. Always return to a full read after three steps.
+                urgent = (sample and previous and sample.tick != previous.tick and heading
+                          and fast_health is not None and fast_health < RETREAT_BELOW
+                          and not movement.boundary_pending and not movement.boundary_phase)
+                after_turn = last_movement_result in ("obstacle_preview", "obstacle_clearance")
+                quick = ((fast_dodges == 0 and danger)
+                         or (fast_dodges < 3 and urgent and (danger or after_turn)))
+                if (quick and last_state == "playing" and not chat_cancelled
                         and blocked_step is None
                         and not (water.risk or water.surrounded or movement.river.active
                                  or movement.shore_direction is not None
-                                 or building.inside or building.turn_away)):
-                    fast_dodge_armed = False
+                                 or building.inside or building.turn_away or inland is not None)):
+                    fast_dodges += 1
                     quick_now = time.monotonic()
                     guard = guide.guard(sample, heading, navigation, quick_now)
                     dodge = (guide.course(sample, heading, quick_now, escape=True,
                                           navigation=navigation, hazard=orange)
                              if sample and heading else None)
+                    if contact:
+                        flight.close_enemy(quick_now)
+                        log("melee_warning", side=orange.melee_side, fast=True,
+                            health=last_health, zone=boss_route.zone, game_seconds=last_game_seconds)
                     quick_result = movement.step(keyboard, False, water, None, building,
                                                  orange=orange, health=last_health, heading=heading,
-                                                 course=dodge, escape=quick_now < escape_until,
+                                                 course=dodge, escape=flight.active(quick_now),
+                                                 outward=outward,
                                                  avoidance=guard, guided=bool(sample),
                                                  rear_blocked=guide.rear_blocked(sample, heading, navigation, quick_now))
                     last_movement_result = quick_result
                     log("obstacle_recovery" if quick_result.startswith("obstacle_") else
                         "orange_avoidance" if orange.risk else "critical_retreat",
-                        action=quick_result, fast=True, health=last_health,
+                        action=quick_result, fast=True, step=fast_dodges, health=last_health,
+                        position=sample.position if sample else None,
+                        distance_m=round(math.hypot(*sample.target), 2) if sample and sample.target else None,
                         timer=None if not last_game_seconds else
                         f"{last_game_seconds // 60:02d}:{last_game_seconds % 60:02d}",
                         zone=boss_route.zone, boss=boss_route.target if boss_route.due else None,
@@ -232,7 +267,7 @@ def main() -> None:
                         outcome = "stopped_f8"
                         break
                     continue
-                fast_dodge_armed = True
+                fast_dodges = 0
                 observation = vision.observe(image)
                 if observation.state == "playing" and movement_in_chat(observation.lines):
                     keyboard.release_all()
@@ -240,7 +275,6 @@ def main() -> None:
                         keyboard.tap(VK["ESCAPE"])
                         log("chat_cancelled", timer=observation.timer)
                         chat_cancelled = True
-                    fast_dodge_armed = False
                     previous_terrain = last_position = None
                     movement.walked_forward = False
                     obstacle_tracker.stalled_frames = 0
@@ -250,7 +284,7 @@ def main() -> None:
                 if observation.state != "playing":
                     health_window.reset()
                     if observation.state not in ("level_up", "treasure"):
-                        escape_until = float("-inf")
+                        flight = EscapeWindow()
                     progress.reset()
                     last_position = None
                     previous_terrain = None
@@ -338,6 +372,9 @@ def main() -> None:
                         if cause:
                             log("defeat_cause", attack=cause[0], enemy=cause[1],
                                 timer=observation.timer)
+                        for at, frame in danger_frames:
+                            if captured_at - at < 8:
+                                frame.save(run_dir / f"danger-{int((at-start)*1000):07d}.png")
                     break
                 if observation.state in ("menu", "main_menu", "armory", "armory_character", "left_run"):
                     keyboard.release_all()
@@ -418,11 +455,17 @@ def main() -> None:
 
                 # Never re-use a stale bearing. Keep the identity through
                 # unreadable frames and through hazard or menu interruptions.
-                if escape_warning(observation.lines):
+                reason = escape_reason(observation.lines)
+                flight.damage(now, observation.health, hit)
+                flight.warning(now, reason)
+                if reason:
                     log("escape_warning", timer=observation.timer, zone=boss_route.zone,
-                        health=last_health)
-                    escape_until = max(escape_until, now + 4)
-                escape = now < escape_until
+                        health=last_health, reason=reason)
+                if orange.melee_side:
+                    flight.close_enemy(now)
+                    log("melee_warning", side=orange.melee_side, fast=False,
+                        health=last_health, zone=boss_route.zone, game_seconds=last_game_seconds)
+                escape = flight.active(now)
                 cache = None
                 if sample and heading and not escape:
                     cache = guide.chest(sample, heading, now, cache_budget, last_health, navigation)

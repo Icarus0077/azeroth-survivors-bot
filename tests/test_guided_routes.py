@@ -73,7 +73,7 @@ class GuidedRoutes(unittest.TestCase):
         move, keys = Movement(1), Mock()
         p = replace(BASE, last_totem=(0, 0), cooldown=3)
         with patch.object(move, "_wait", return_value=None):
-            for hp, retreat in ((.8, False), (.79, True), (.91, True), (None, True), (.92, False)):
+            for hp, retreat in ((.88, False), (.87, True), (.94, True), (None, True), (.95, False)):
                 action = move.step(keys, False, DRY, None, guided=True, near_totems=True,
                                    health=hp, course=Guide().course(p, EAST, 0))
                 self.assertEqual(move.retreating, retreat)
@@ -131,6 +131,19 @@ class GuidedRoutes(unittest.TestCase):
         player = replace(BASE, cache=(0, -6), alternate=(0, 13))
         self.assertEqual(g.chest(player, EAST, 1, CacheBudget(21, 20, 0), 1, old).right, 13)
 
+    def test_boss_inside_escape_arc_keeps_moving_on_either_tangent(self):
+        for zone in ZONES[1:]:
+            for heading in ((0, 1), (0, -1)):
+                with self.subTest(zone=zone, heading=heading):
+                    foe = replace(BASE, zone=zone, kind="boss", position=(37.5, 0), target=(-7, 0))
+                    guide = Guide()
+                    route = guide.course(foe, heading, 1, escape=True)
+                    self.assertAlmostEqual(route.forward, 1)
+                    self.assertAlmostEqual(route.right, 0)
+                    guide.terrain.remember(heading, "D", 1, boundary=True)
+                    detour = guide.course(foe, heading, 2, escape=True)
+                    self.assertLess(detour.forward, 0)
+
     def test_final_feralas_retrace_does_not_reverse_into_pack(self):
         # Position and locked target at 07:03, followed by the fast warning.
         warning = OrangeHazard(True, .05, .75, .35, .36, .26, ring=True)
@@ -169,10 +182,29 @@ class GuidedRoutes(unittest.TestCase):
         self.assertTrue(Guide.quick_retreat(close, 1, .83))
         self.assertTrue(Guide.quick_retreat(None, 1, .2))
         self.assertTrue(Guide.quick_retreat(BASE, 1, .2))
-        self.assertFalse(Guide.quick_retreat(BASE, 1, .91))
+        self.assertFalse(Guide.quick_retreat(BASE, 1, .93))
+        self.assertTrue(Guide.quick_retreat(BASE, 1, .92))
+        self.assertTrue(Guide.quick_retreat(None, .90, .87))
         self.assertFalse(Guide.quick_retreat(None, None, .75))
         self.assertTrue(Guide.quick_retreat(close, .81, .78))
         self.assertFalse(Guide.quick_retreat(close, 1, None))
+
+    def test_escape_from_a_close_enemy_without_returning_through_the_pack(self):
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                guide = Guide()
+                p = replace(BASE, zone=zone, last_totem=(-6, 0), cooldown=2, cache=(7, 0))
+                for side, sign in (("left", 1), ("right", -1)):
+                    label = OrangeHazard(melee_side=side)
+                    route = guide.course(p, EAST, 1, escape=True, hazard=label)
+                    self.assertGreater(sign * route.right, .5)
+                self.assertGreater(guide.course(p, EAST, 2, escape=True).forward, .9)
+                # Feralas 08:00. Healing must not turn us back toward the boss.
+                locked = replace(p, kind="boss", serial=6, position=(22.5, -6.5), target=(-15, -14.5))
+                heading = unit((.76, .65))
+                self.assertGreater(guide.course(locked, heading, 3, escape=True).forward, .9)
+                self.assertLess(guide.course(locked, heading, 10).forward, 0)
+                self.assertEqual(locked.serial, 6)
 
     def test_injured_sharp_turn_gets_at_most_one_safe_follow_up(self):
         g = Guide()

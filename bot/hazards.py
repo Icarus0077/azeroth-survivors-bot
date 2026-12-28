@@ -13,9 +13,9 @@ from PIL import Image
 from bot.vision import TextLine
 
 
-RETREAT_BELOW = .80
-RESUME_AT = .92
-RAPID_LOSS = .12
+RETREAT_BELOW = .88
+RESUME_AT = .95
+RAPID_LOSS = .08
 
 
 def rapid_loss(peak: float | None, health: float) -> bool:
@@ -43,14 +43,53 @@ class HealthWindow:
         return peak
 
 
-def escape_warning(lines: tuple[TextLine, ...]) -> bool:
-    """Only react to an active centre banner. Chat retains old instructions."""
+def escape_reason(lines: tuple[TextLine, ...]) -> str | None:
+    """Only use live banners and the current target portrait, never chat."""
     text = " ".join(line.text.casefold() for line in lines if .23 < line.x < .77 and .24 < line.y < .50)
     text = re.sub(r"[^a-z]+", " ", text)
-    return any(phrase in text for phrase in (
+    if "refuses to fall" in text:
+        return "last_stand"
+    if any(phrase in text for phrase in (
         "tether drains", "break the tether", "get away", "move away", "run away", "move out of",
         "pack hunts you", "swarm surrounds you", "wall of foes closes in", "stampede charges through",
-    ))
+    )):
+        return "attack"
+    if any(.18 < line.x < .36 and .075 < line.y < .14 and line.confidence >= .8
+           and re.sub("[^a-z]", "", line.text.casefold()) == "longtoothrunner" for line in lines):
+        return "runner"
+    if " approaches " in f" {text} ":
+        return "reinforcements"
+    return None
+
+
+def escape_warning(lines: tuple[TextLine, ...]) -> bool:
+    return escape_reason(lines) is not None
+
+
+@dataclass
+class EscapeWindow:
+    """Do not chase again on the first heal after a burst of melee damage."""
+    until: float = float("-inf")
+    runner_visible: bool = False
+
+    def damage(self, now: float, health: float | None, hit: bool) -> None:
+        if health is not None and (hit or health < RETREAT_BELOW):
+            duration = 6 if health <= .55 else 4 if hit else 2.5
+            self.until = max(self.until, now + duration)
+
+    def close_enemy(self, now: float) -> None:
+        self.until = max(self.until, now + 2.5)
+
+    def warning(self, now: float, reason: str | None) -> None:
+        # A distant auto-target can remain selected while the player is safe.
+        # Repeated close labels and damage keep the escape active independently.
+        if reason and not (reason == "runner" and self.runner_visible):
+            duration = {"last_stand": 6, "runner": 3, "reinforcements": 3}.get(reason, 4)
+            self.until = max(self.until, now + duration)
+        self.runner_visible = reason == "runner"
+
+    def active(self, now: float) -> bool:
+        return now < self.until
 
 
 @dataclass(frozen=True)
@@ -63,11 +102,38 @@ class OrangeHazard:
     near_right: float = 0.0
     ring: bool = False
     ahead_red: float = 0.0
+    melee_side: str | None = None
 
     def safer_turn(self) -> str:
         left_exposure = self.left + self.near_left * 1.5
         right_exposure = self.right + self.near_right * 1.5
+        if abs(left_exposure - right_exposure) < .05 and self.melee_side in ("left", "right"):
+            return "A" if self.melee_side == "right" else "D"
         return "A" if left_exposure < right_exposure else "D"
+
+
+def _close_enemy_side(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> str | None:
+    """Large scarlet world labels give a screen side, not a distance in metres."""
+    # The 864 x 686 view excludes portraits, boss bar, minimap, chat and damage meter.
+    ink = ((red > 170) & (green < 49) & (blue < 49)).astype(np.uint8)
+    ink[:117] = ink[531:] = 0
+    ink[:188, 700:] = 0
+    rows = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, 14), np.uint8))
+    best, side = 0, None
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(rows)[2][1:]:
+        if not (20 <= h <= 62 and w >= max(96, 3 * h)):
+            continue
+        # Reject solid attacks, red beams and broad spell effects.
+        letters = ink[y:y+h, x:x+w]
+        if not .055 < letters.mean() < .48:
+            continue
+        if np.count_nonzero(cv2.connectedComponentsWithStats(letters)[2][1:, 3] >= h * .3) < 3:
+            continue
+        if w * h > best:
+            best = w * h
+            centre = x + w / 2
+            side = "left" if centre < 380 else "right" if centre > 484 else "centre"
+    return side
 
 
 def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
@@ -127,4 +193,5 @@ def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
             or (underfoot >= .12 and max(near_left, near_right) >= .26)
             or (left >= .25 and near_left >= .08)
             or (right >= .25 and near_right >= .08))
-    return OrangeHazard(risk, left, near_left, underfoot, right, near_right, ring, ahead_red)
+    return OrangeHazard(risk, left, near_left, underfoot, right, near_right, ring, ahead_red,
+                        _close_enemy_side(red, green, blue))

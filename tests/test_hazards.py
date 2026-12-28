@@ -6,7 +6,8 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from bot.buildings import BuildingEstimate
-from bot.hazards import HealthWindow, OrangeHazard, detect_orange_hazard, escape_warning
+from bot.hazards import (EscapeWindow, HealthWindow, OrangeHazard, detect_orange_hazard,
+                         escape_reason, escape_warning)
 from bot.keyboard import VK
 from bot.minimap import CacheBearing
 from bot.movement import Movement
@@ -15,6 +16,41 @@ from bot.vision import TextLine
 
 
 class EarlyEscapeTests(unittest.TestCase):
+    def test_runner_and_last_stand_require_live_hud(self):
+        for text, x, y, expected in (("Longtooth Runner", .275, .111, "runner"),
+                                     ("Gordunni Brute approaches!", .5, .346, "reinforcements"),
+                                     ("Player refuses to fall!", .5, .368, "last_stand")):
+            self.assertEqual(escape_reason((TextLine(text, x, y, .99),)), expected)
+            self.assertIsNone(escape_reason((TextLine(text, .23, .86, 1.),)))
+        self.assertIsNone(escape_reason((TextLine("Longtooth Runner", .275, .11, .45),)))
+        self.assertIsNone(escape_reason((TextLine("Not a Runner", .275, .11, 1.),)))
+
+    def test_hold_escape_across_heal_and_release_after_danger(self):
+        flight = EscapeWindow()
+        flight.damage(0, .45, True)
+        flight.damage(1, .99, False)
+        self.assertTrue(flight.active(5.9))
+        self.assertFalse(flight.active(6))
+        flight.warning(7, "runner")
+        self.assertTrue(flight.active(9))
+        flight.warning(9, "runner")
+        self.assertFalse(flight.active(10))
+        flight.close_enemy(11)
+        flight.warning(12, "last_stand")
+        self.assertTrue(flight.active(17))
+        self.assertFalse(flight.active(18))
+
+    def test_world_labels_on_each_side_exclude_portrait_and_chat(self):
+        for x, y, side in ((115, 311, "left"), (368, 250, "centre"), (610, 415, "right"),
+                           (220, 74, None), (120, 565, None)):
+            image = Image.new("RGB", (864, 686), (80, 95, 35))
+            draw = ImageDraw.Draw(image)
+            for offset in range(0, 130, 12):
+                draw.rectangle((x+offset, y, x+offset+3, y+23), fill=(230, 5, 5))
+            self.assertEqual(detect_orange_hazard(image).melee_side, side)
+        draw.rectangle((250, 330, 470, 372), fill=(245, 5, 5))
+        self.assertIsNone(detect_orange_hazard(image).melee_side)
+
     def test_group_warning_only_counts_in_centre(self):
         for warning in ("A pack hunts you!", "A swarm surrounds you!",
                         "A wall of foes closes in!", "A stampede charges through!"):

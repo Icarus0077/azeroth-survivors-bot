@@ -287,7 +287,7 @@ class Guide:
         if hp is None:
             return False
         # A pack of ordinary enemies has no locked ZoneGuide target.
-        if rapid_loss(previous_hp, hp):
+        if rapid_loss(previous_hp, hp) or (previous_hp is not None and hp < RETREAT_BELOW <= previous_hp):
             return True
         return bool(sample and sample.target and hp < RETREAT_BELOW
                     and math.hypot(*sample.target) < 10)
@@ -375,7 +375,8 @@ class Guide:
         """Choose a reachable arc without switching the locked enemy."""
         distance = math.hypot(*sample.target) if sample.target else 0
         enemy = unit(sample.target) if distance else None
-        urgent = retreating or escape or hazard.risk or (enemy is not None and distance < 9)
+        urgent = (retreating or escape or hazard.risk or hazard.melee_side is not None
+                  or (enemy is not None and distance < 9))
         spacing = None if urgent else self._spacing_path(sample, heading, now)
         home = unit((-sample.position[0], -sample.position[1]))
         # This is a soft bias for *all* routes, not a fictional map boundary.
@@ -391,17 +392,16 @@ class Guide:
                 radial = max(-1., min(1., (distance - 12) / 5))
                 side = self.orbit * math.sqrt(1 - radial**2)
                 preferred = (radial*x - side*y, radial*y + side*x)
-        elif hazard.risk:
+        elif hazard.risk or hazard.melee_side:
             # With no unit bearing, immediately arc to the clearer flank.
             side = 1 if hazard.safer_turn() == "D" else -1
             preferred = unit((heading[0] - 2*side*heading[1], heading[1] + 2*side*heading[0]))
         elif self.outward(sample, heading):
             preferred = home
         elif escape:
-            # With no boss bearing, peel off towards the less exposed
-            # flank. Do not double back through a pack or head out of bounds.
-            side = 1 if hazard.safer_turn() == "D" else -1
-            preferred = unit((heading[0] - side*heading[1], heading[1] + side*heading[0]))
+            # Keep the new heading after clearing a pack. Turning another
+            # 45 degrees on each frame eventually leads back into the pack.
+            preferred = heading
         elif spacing and not sample.kind:
             preferred = spacing
         else:
@@ -428,12 +428,25 @@ class Guide:
                     score += 2.5 * dot(path, spacing)
             inward = dot(path, home)
             score += bias * ((1.7 if urgent else 2.5) * inward + min(0., inward))
+            if urgent and enemy:
+                # With a boss on the inside, both tangents can be safe.
+                # Prefer continuing past it to turning back through the pack.
+                score += .4 * min(0., dot(path, heading))
             if hazard.risk:
                 view = relative(path, heading)
                 exposure = (hazard.left + 1.5*hazard.near_left if view.right < 0
                             else hazard.right + 1.5*hazard.near_right)
                 score -= 2 * (abs(view.right)*exposure + max(0., view.forward)*hazard.ahead_red)
                 score += .5 * abs(view.right) + .25 * view.forward
+            if hazard.melee_side:
+                # The locked boss can be behind us while a different enemy
+                # closes in from a flank. Never turn through a known boundary.
+                view = relative(path, heading)
+                if hazard.melee_side == "centre":
+                    score -= 2 * max(0., view.forward)
+                else:
+                    toward = view.right if hazard.melee_side == "right" else -view.right
+                    score -= 1.5 * max(0., toward)
             if score > best_score:
                 best, best_score = path, score
         if best is None:

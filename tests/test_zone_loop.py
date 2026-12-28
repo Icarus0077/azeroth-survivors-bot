@@ -106,6 +106,66 @@ class SoloRunTests(unittest.TestCase):
                     if warning == "health_warning":
                         self.assertTrue(any(e.get("fast") for e in events if e["kind"] == "critical_retreat"))
 
+    def test_close_label_then_runner_interrupts_a_cache_even_at_full_health(self):
+        playing = Observation("playing", (), (), 1., "06:56", False, gold=200, cache_cost=20)
+        runner = replace(playing, lines=(TextLine("Longtooth Runner", .275, .11, 1.),))
+        base = Reading("Feralas", None, 0, 0, 0, None, (8, 0), (0, 0), 0,
+                       None, None, None, 4, None, 0)
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                # The close enemy is visible on the fast frame before OCR reads
+                # the portrait. The same boss remains locked during the escape.
+                locked = replace(base, kind="boss", serial=3, target=(-16., -2.))
+                frames = [replace(sample, zone=zone, tick=i, position=(i, 0))
+                          for i, sample in enumerate([base, base, locked, locked])] + [None]
+                observations = [replace(playing, gold=0), runner, playing, replace(playing, state="victory")]
+                hazards = [OrangeHazard(), OrangeHazard(melee_side="left")] + [OrangeHazard()] * 3
+                path, _ = self.run_frames(Path(root), frames, observations, hazards=hazards)
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                self.assertEqual([e["side"] for e in events if e["kind"] == "melee_warning"
+                                  and e["fast"]], ["left"])
+                self.assertEqual([e["reason"] for e in events if e["kind"] == "escape_warning"], ["runner"])
+                self.assertTrue(any(e.get("fast") and e.get("action") == "attack_escape" for e in events))
+                self.assertNotIn("cache_seek", [e["kind"] for e in events])
+                self.assertEqual([(e["serial"], e["action"]) for e in events if e["kind"] == "steering"
+                                  and e.get("target")], [(3, "attack_escape"), (3, "attack_escape")])
+
+    def test_hurt_after_turn_takes_clear_escape_before_reading_text_again(self):
+        # Feralas 05:08-05:12. The boss is behind us so we cannot reverse
+        # through it. The next frame is clear even without a new hit.
+        playing = Observation("playing", (), (), 1., "05:07", True)
+        obs = [playing, replace(playing, health=.23, timer="05:12"),
+               replace(playing, health=None, state="defeat", timer="05:14")]
+        base = Reading("Feralas", "boss", 2, 1, 0, (-8, 0), (8, 0), (0, 0), 0,
+                       None, None, None, 4, None, 0)
+        clear = BuildingEstimate()
+        buildings = [clear, BuildingEstimate(obstacle_turn="D"), clear, clear, clear, clear]
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                frames = [replace(base, zone=zone, tick=i, position=(i, 0), target=(-d, 0))
+                          for i, d in enumerate((16, 8, 15, 7, 7))] + [None]
+                picture = Mock()
+                path, _ = self.run_frames(Path(root), frames, obs, [.78, .78, .42, .23, None],
+                                          buildings=buildings, picture=picture)
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                self.assertEqual([(e["step"], e["action"]) for e in events if e.get("fast")],
+                                 [(1, "obstacle_preview"), (2, "attack_escape"), (3, "attack_escape")])
+                self.assertTrue(any(e.get("health") == .23 and e["kind"] == "steering" for e in events))
+                self.assertTrue(any(c.args[0].name.startswith("danger-") for c in picture.save.call_args_list))
+
+    def test_quick_follow_up_needs_a_fresh_tick_and_visible_hud(self):
+        playing = Observation("playing", (), (), 1., "05:07", True)
+        base = Reading("Feralas", "boss", 2, 1, 0, (-7, 0), None, (0, 0), 0,
+                       None, None, None, 4, None, 0)
+        for tick, hp in ((1, .40), (2, None)):
+            with self.subTest(tick=tick, hp=hp), tempfile.TemporaryDirectory() as root:
+                frames = [base, replace(base, tick=1), replace(base, tick=tick)]
+                obs = [playing, replace(playing, health=None, state="defeat")]
+                path, _ = self.run_frames(Path(root), frames, obs, [.48, hp],
+                                          hazards=[OrangeHazard(), OrangeHazard(), OrangeHazard(True)])
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                self.assertEqual([e["step"] for e in events if e.get("fast")], [1])
+
     def test_one_cache_while_replacement_prompt_flickers_until_play_resumes(self):
         playing = Observation("playing", (), (), 1., "06:05", False, gold=640, cache_cost=86)
         treasure = replace(playing, state="treasure", timer=None, health=None,
@@ -164,7 +224,8 @@ class SoloRunTests(unittest.TestCase):
         self.assertEqual([e["serial"] for e in events if e["kind"] == "foe_focus"
                           and e["event"] == "engaged"], [1, 2, 3, 4, 5, 6])
 
-    def run_frames(self, root, frames, observations, health=None, *, picture=None):
+    def run_frames(self, root, frames, observations, health=None, *, picture=None, hazards=None,
+                   buildings=None):
         keyboard, vision, equipment = MagicMock(), Mock(), Mock()
         if picture is None:
             picture = Mock()
@@ -182,8 +243,8 @@ class SoloRunTests(unittest.TestCase):
                 GameKeyboard=Mock(return_value=keyboard), Vision=Mock(return_value=vision),
                 capture_client=Mock(return_value=picture), decode=Mock(side_effect=frames),
                 detect_water=Mock(return_value=WaterEstimate(False, 0, 0, 0, 0)),
-                detect_orange_hazard=Mock(return_value=OrangeHazard()),
-                detect_building=Mock(return_value=BuildingEstimate()),
+                detect_orange_hazard=Mock(return_value=OrangeHazard(), side_effect=hazards),
+                detect_building=Mock(return_value=BuildingEstimate(), side_effect=buildings),
                 hud_health_fraction=Mock(return_value=1, side_effect=health), map_heading=Mock(return_value=(1, 0)),
                 map_texture=Mock(return_value=None), bank_turn=Mock(return_value=None),
                 equip_after_run=equipment))
