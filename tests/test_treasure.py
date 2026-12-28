@@ -125,7 +125,7 @@ class LevelUpTests(unittest.TestCase):
 
     def test_totem_duration_is_an_upgrade_but_base_duration_is_not(self):
         self.assertEqual(self.pick("+ 22% duration", "-5% cooldown"), "Magma Totem")
-        self.assertEqual(self.pick("Lasts for 21 sec.", "-5% cooldown", healing=""), "Magma Totem")
+        self.assertEqual(self.pick("Lasts for 21 sec.", "-5% cooldown"), self.pick("", "-5% cooldown"))
         self.assertEqual(self.pick("-15% duration", "-7% cooldown", healing=""), "Chain Lightning")
 
     def test_duration_and_cooldown_stack_on_one_card(self):
@@ -234,29 +234,38 @@ class LevelUpTests(unittest.TestCase):
                  TextLine("Rank 4 » 5 +6% healing", .50, .60, 1))
         self.assertEqual(choose_card((magma, heal), .95, self.full_build, lines), heal)
 
-    def test_high_rank_minor_heal_does_not_displace_large_area_gain(self):
+    def test_high_rank_heal_still_beats_large_area_gain_at_critical_health(self):
         searing = Card(1, "Searing Totem", "COMMON", False, .28, .54)
         area = Card(2, "Fire Nova", "EPIC", False, .50, .54)
         heal = Card(3, "Healing Wave", "UNCOMMON", False, .72, .54)
         lines = (TextLine("Rank 3 » 4 -7% cooldown", .28, .61, 1),
                  TextLine("Rank 1 » 2 +35% area", .50, .61, 1),
                  TextLine("Rank 12 » 13 +4% healing", .72, .61, 1))
-        self.assertEqual(choose_card((searing, area, heal), .06, self.full_build, lines), area)
+        self.assertEqual(choose_card((searing, area, heal), .06, self.full_build, lines), heal)
         faster_heal = lines[:-1] + (TextLine("Rank 12 » 13 -7% cooldown", .72, .61, 1),)
         self.assertEqual(choose_card((searing, area, heal), .06, self.full_build,
                                      faster_heal), heal)
 
-    def test_totem_cooldown_gains_weight_as_the_run_gets_harder(self):
+    def test_high_rank_healing_wave_uses_best_cooldown_even_at_full_health(self):
+        cards = (Card(1, "Healing Wave", "LEGENDARY", False, .28, .54),
+                 Card(2, "Healing Wave", "COMMON", False, .50, .54),
+                 Card(3, "Magma Totem", "EPIC", False, .72, .54))
+        lines = (TextLine("Rank 12 » 13 -5% cooldown", .28, .61, 1),
+                 TextLine("Rank 12 » 13 -10% cooldown", .50, .61, 1),
+                 TextLine("Rank 12 » 13 -15% cooldown", .72, .61, 1))
+        self.assertEqual(choose_card(cards, 1., self.full_build, lines), cards[1])
+
+    def test_totem_cooldown_takes_priority_from_the_start_if_no_heal_is_offered(self):
         magma = Card(1, "Magma Totem", "COMMON", False, .28, .54)
         frost = Card(2, "Frost Shock", "LEGENDARY", False, .72, .54)
         lines = (TextLine("Rank 8 » 9 -10% cooldown", .28, .61, 1),
                  TextLine("Rank 8 » 9 +5% damage", .72, .61, 1))
         self.assertEqual(choose_card((magma, frost), .9, self.full_build, lines,
-                                     game_seconds=60), frost)
+                                     game_seconds=60), magma)
         self.assertEqual(choose_card((magma, frost), .9, self.full_build, lines,
                                      game_seconds=480), magma)
         self.assertEqual(choose_card((magma, frost), .4, self.full_build, lines,
-                                     game_seconds=480), frost)
+                                     game_seconds=480), magma)
 
     def test_later_totem_duration_can_win_but_heal_cooldown_stays_first(self):
         searing = Card(1, "Searing Totem", "COMMON", False, .28, .54)

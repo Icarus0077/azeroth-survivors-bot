@@ -37,6 +37,36 @@ class SoloRunTests(unittest.TestCase):
             with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
                 self.replay(Path(root), zone)
 
+    def test_group_or_rapid_damage_interrupts_totem_turn_and_affordable_cache(self):
+        playing = Observation("playing", (), (), 1., "09:43", False, gold=19, cache_cost=20)
+        affordable = replace(playing, gold=20, timer="09:44")
+        for zone in ZONE_BOSSES:
+            for warning in ("escape_warning", "health_warning"):
+                with self.subTest(zone=zone, warning=warning), tempfile.TemporaryDirectory() as root:
+                    base = Reading(zone, None, 0, 0, 0, None, (8, 0), (0, 0), 0,
+                                   None, None, None, 4, None, 0)
+                    base = replace(base, last_totem=(0, 0), cooldown=3, totems=2)
+                    observations = [playing, replace(playing, health=.94)]
+                    if warning == "escape_warning":
+                        banner = TextLine("A pack hunts you!", .5, .37, 1)
+                        observations.append(replace(affordable, lines=(banner,)))
+                        health = [.94, .94, .94, 1.]
+                    else:
+                        # The second hit is a fast frame that skips OCR.
+                        health = [.94, .88, .88, 1.]
+                    observations.extend((affordable, replace(playing, state="victory")))
+                    frames = [replace(base, tick=i, position=(i, 0), last_totem=(-i, 0))
+                              for i in range(4)] + [None]
+                    path, _ = self.run_frames(Path(root), frames, observations, health)
+                    events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                    kinds = [e["kind"] for e in events]
+                    self.assertEqual(kinds.count(warning), 1)
+                    self.assertNotIn("cache_seek", kinds)
+                    self.assertEqual([e["action"] for e in events if e["kind"] in ("steering", "critical_retreat")],
+                                     ["totem_orbit", "totem_orbit", "attack_escape", "attack_escape"])
+                    if warning == "health_warning":
+                        self.assertTrue(any(e.get("fast") for e in events if e["kind"] == "critical_retreat"))
+
     def replay(self, root, zone):
         base = Reading(zone, None, 0, 0, 0, None, (10, 0), (0, 0), 0,
                        None, None, None, 4, None, 0)
@@ -60,6 +90,25 @@ class SoloRunTests(unittest.TestCase):
         samples.append(None)
         frames = [replace(s, tick=i, position=(i, 0)) if s else None
                   for i, s in enumerate(samples)]
+        path, taps = self.run_frames(root, frames, observations)
+        self.assertEqual(taps.count(run.VK["ESCAPE"]), 1)
+        self.assertNotIn(run.VK["ENTER"], taps)
+        report = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(report["zone"], zone)
+        self.assertEqual(report["bosses_defeated"], [boss for _, boss in ZONE_BOSSES[zone]])
+        self.assertEqual(report["confirmed_focus_kills"], 6)
+        self.assertEqual(report["cache_opened"], 1)
+        self.assertEqual(report["totems"]["estimated"], 100)
+        self.assertEqual(report["outcome"], "victory")
+        events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+        seeks = [e for e in events if e["kind"] == "cache_seek"]
+        self.assertTrue(seeks)
+        self.assertTrue(all(e["gold"] == 20 for e in seeks))
+        self.assertIn("foe_search", [e["kind"] for e in events])
+        self.assertEqual([e["serial"] for e in events if e["kind"] == "foe_focus"
+                          and e["event"] == "engaged"], [1, 2, 3, 4, 5, 6])
+
+    def run_frames(self, root, frames, observations, health=None):
         keyboard, vision, equipment, picture = MagicMock(), Mock(), Mock(), Mock()
         keyboard.__enter__.return_value.stop_requested.return_value = False
         vision.observe.side_effect = observations
@@ -77,26 +126,10 @@ class SoloRunTests(unittest.TestCase):
                 detect_water=Mock(return_value=WaterEstimate(False, 0, 0, 0, 0)),
                 detect_orange_hazard=Mock(return_value=OrangeHazard()),
                 detect_building=Mock(return_value=BuildingEstimate()),
-                hud_health_fraction=Mock(return_value=1), map_heading=Mock(return_value=(1, 0)),
+                hud_health_fraction=Mock(return_value=1, side_effect=health), map_heading=Mock(return_value=(1, 0)),
                 map_texture=Mock(return_value=None), bank_turn=Mock(return_value=None),
                 equip_after_run=equipment))
             run.main()
         equipment.assert_called_once()
         taps = [call.args[0] for call in keyboard.__enter__.return_value.tap.call_args_list]
-        self.assertEqual(taps.count(run.VK["ESCAPE"]), 1)
-        self.assertNotIn(run.VK["ENTER"], taps)
-        path = next(root.glob("runs/*/summary.json"))
-        report = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(report["zone"], zone)
-        self.assertEqual(report["bosses_defeated"], [boss for _, boss in ZONE_BOSSES[zone]])
-        self.assertEqual(report["confirmed_focus_kills"], 6)
-        self.assertEqual(report["cache_opened"], 1)
-        self.assertEqual(report["totems"]["estimated"], 100)
-        self.assertEqual(report["outcome"], "victory")
-        events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
-        seeks = [e for e in events if e["kind"] == "cache_seek"]
-        self.assertTrue(seeks)
-        self.assertTrue(all(e["gold"] == 20 for e in seeks))
-        self.assertIn("foe_search", [e["kind"] for e in events])
-        self.assertEqual([e["serial"] for e in events if e["kind"] == "foe_focus"
-                          and e["event"] == "engaged"], [1, 2, 3, 4, 5, 6])
+        return next(root.glob("runs/*/summary.json")), taps

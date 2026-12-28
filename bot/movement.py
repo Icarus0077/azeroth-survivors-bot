@@ -8,7 +8,7 @@ import time
 import numpy as np
 
 from bot.buildings import BuildingEstimate
-from bot.hazards import OrangeHazard
+from bot.hazards import OrangeHazard, RESUME_AT, RETREAT_BELOW
 from bot.keyboard import GameKeyboard, VK
 from bot.minimap import CacheBearing
 from bot.obstacles import Avoidance
@@ -73,6 +73,7 @@ class Movement:
         self.retreating = False
         self.retreat_turn_at = float("-inf")
         self.retreat_reverse_until = float("-inf")
+        self.totem_turn: str | None = None
 
     @property
     def orange_escaping(self) -> bool:
@@ -117,7 +118,7 @@ class Movement:
         try:
             return self._wait(keyboard, seconds) or action
         finally:
-            if turn is not None:
+            if turn is not None and action != "totem_orbit":
                 keyboard.release(VK[turn])
 
     def _escape_label(self, action: str) -> str:
@@ -177,17 +178,18 @@ class Movement:
              rear_blocked: bool = False, guided: bool = False,
              lair: CacheBearing | None = None, escape: bool = False,
              roam_turn: str | None = None, outward: bool = False,
-             repeated_stall: bool = False) -> str:
+             repeated_stall: bool = False, near_totems: bool = False) -> str:
         now = time.monotonic()
+        previous_turn, self.totem_turn = self.totem_turn, None
         follow_reverse = now < self.retreat_reverse_until
         self.retreat_reverse_until = float("-inf")
         # A retreat decision must survive repeated ground warnings. Those
         # warnings can otherwise keep returning before the health branch runs.
-        if health is not None and health >= .9:
+        if health is not None and health >= RESUME_AT:
             if self.retreating:
                 self.retreat_turn_at = float("-inf")
             self.retreating = False
-        elif health is not None and health < .72:
+        elif health is not None and health < RETREAT_BELOW:
             self.retreating = True
         if obstacle_stall and self.boundary_phase == 4 and not boundary_message:
             # A ruin or tree can block an otherwise valid edge escape. Stop
@@ -640,7 +642,7 @@ class Movement:
             if course:
                 return self._steer(keyboard, course, "attack_escape", walked_forward and not rear_blocked)
             self.walked_forward = True
-            return self._moving_pulse(keyboard, None, .35, "attack_escape")
+            return self._moving_pulse(keyboard, orange.safer_turn(), .32, "attack_escape")
         if course and focus_enemy:
             self.foe_active = True
             self.cache_best_distance = float("inf")
@@ -751,6 +753,14 @@ class Movement:
             self.roam_phase_since = now
             return self._moving_pulse(keyboard, roam_turn, .32, "roam_inward")
         if course:
+            if (near_totems and guided and not outward and not avoidance
+                    and inland is None and not building.obstacle_turn and not orange.risk):
+                # Walking straight during OCR would take us past a 5 m
+                # radius in one frame. Keep the curve on a clear patch;
+                # the next capture checks for danger before reading text.
+                self.totem_turn = previous_turn or ("A" if course.right < 0 else "D")
+                self.walked_forward = True
+                return self._moving_pulse(keyboard, self.totem_turn, .21, "totem_orbit")
             return self._steer(keyboard, course, "totem_spacing", False)
         if lair and lair.distance > 18 and now > self.avoid_cache_until:
             return self._steer(keyboard, lair, "lair_search", False)

@@ -19,7 +19,8 @@ from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
 from bot.game_clock import GameClock
-from bot.hazards import detect_orange_hazard, escape_warning
+from bot.hazards import (HealthWindow, RESUME_AT, RETREAT_BELOW,
+                         detect_orange_hazard, escape_warning)
 from bot.minimap import CacheBudget, bank_turn, find_lair, map_heading, map_texture, map_translation
 from bot.memory import BotMemory, defeat_cause
 from bot.mouse import click_client
@@ -81,6 +82,7 @@ def main() -> None:
     known_spells: set[str] = set()
     known_items: set[str] = set()
     last_health: float | None = None
+    health_window = HealthWindow()
     last_game_seconds = 0
     previous_terrain = None
     last_relocalize = float("-inf")
@@ -140,8 +142,9 @@ def main() -> None:
                         raise
                     time.sleep(0.2)
                     continue
+                captured_at = time.monotonic()
                 previous = guide.last
-                sample = guide.observe(decode(image), time.monotonic())
+                sample = guide.observe(decode(image), captured_at)
                 if sample:
                     if sample.zone and boss_route.zone is None:
                         boss_route.zone = sample.zone
@@ -163,8 +166,14 @@ def main() -> None:
                 hit = False
                 if last_state == "playing":
                     fast_health = hud_health_fraction(image)
-                    hit = bool(fast_dodge_armed and heading
-                               and guide.quick_retreat(sample, last_health, fast_health))
+                    peak = health_window.observe(captured_at, fast_health)
+                    hit = guide.quick_retreat(sample, peak, fast_health)
+                    if hit:
+                        # Remember the danger on frames reserved for full OCR
+                        # too, even when HP is still above the retreat threshold.
+                        escape_until = max(escape_until, captured_at + 3)
+                        log("health_warning", health=fast_health, peak=peak,
+                            target=sample.kind if sample else None, zone=boss_route.zone)
                     if fast_health is not None:
                         last_health = fast_health
                 escaping = movement.river.active
@@ -172,11 +181,20 @@ def main() -> None:
                 blocked_step = progress.update(sample.position if sample else None,
                                                sample.tick if sample else None,
                                                movement.walked_forward and last_state == "playing")
-                # Boss movement continues through OCR. Stop moving forward as soon
-                # as the current frame shows an unsafe path.
-                if (orange.risk or hit or water.risk or water.surrounded or building.inside
-                        or building.turn_away or building.obstacle_turn or outward or blocked_step is not None
-                        or (sample and heading and guide.guard(sample, heading, navigation, time.monotonic()))):
+                inland = None if building.inside else bank_turn(image)
+                # Walking and totem turns continue through OCR. Interrupt them
+                # as soon as the current frame shows an unsafe path.
+                unsafe = (orange.risk or hit or water.risk or water.surrounded or building.inside
+                          or building.turn_away or building.obstacle_turn or outward or blocked_step is not None
+                          or (sample and heading and guide.guard(sample, heading, navigation, captured_at)))
+                near_totems = bool(not unsafe and inland is None and captured_at >= escape_until
+                                   and sample and heading and guide.can_circle(sample, captured_at, navigation))
+                chest_in_view = sample and (sample.cache or sample.alternate)
+                if movement.totem_turn and (not near_totems or
+                                            (chest_in_view and cache_budget.affordable(captured_at))):
+                    keyboard.release_all()
+                    movement.totem_turn = None
+                elif unsafe:
                     keyboard.release(VK["W"])
                 # Boss ground warnings can resolve while OCR is still reading
                 # the screen. Dodge one frame immediately, then require a full
@@ -194,7 +212,7 @@ def main() -> None:
                              if sample and heading else None)
                     quick_result = movement.step(keyboard, False, water, None, building,
                                                  orange=orange, health=last_health, heading=heading,
-                                                 course=dodge,
+                                                 course=dodge, escape=quick_now < escape_until,
                                                  avoidance=guard, guided=bool(sample),
                                                  rear_blocked=guide.rear_blocked(sample, heading, navigation, quick_now))
                     last_movement_result = quick_result
@@ -228,6 +246,9 @@ def main() -> None:
                     continue
                 chat_cancelled = False
                 if observation.state != "playing":
+                    health_window.reset()
+                    if observation.state not in ("level_up", "treasure"):
+                        escape_until = float("-inf")
                     progress.reset()
                     last_position = None
                     previous_terrain = None
@@ -244,6 +265,8 @@ def main() -> None:
                     last_guide_status = bool(sample)
                     log("zone_guide", active=bool(sample), zone=boss_route.zone)
                 if observation.health is not None:
+                    if observation.state == "playing" and last_state != "playing":
+                        health_window.observe(captured_at, observation.health)
                     last_health = observation.health
                 if observation.state == "playing" and observation.gold is not None and observation.cache_cost is not None:
                     cache_budget.observe(observation.gold, observation.cache_cost, now)
@@ -369,10 +392,9 @@ def main() -> None:
                 # Never re-use a stale bearing. Keep the identity through
                 # unreadable frames and through hazard or menu interruptions.
                 if escape_warning(observation.lines):
-                    if now >= escape_until:
-                        log("escape_warning", timer=observation.timer, zone=boss_route.zone,
-                            health=last_health)
-                    escape_until = now + 3
+                    log("escape_warning", timer=observation.timer, zone=boss_route.zone,
+                        health=last_health)
+                    escape_until = max(escape_until, now + 4)
                 escape = now < escape_until
                 cache = None
                 if sample and heading and not escape:
@@ -440,7 +462,6 @@ def main() -> None:
                     log("navigation_mark", timer=observation.timer, terrain="boundary",
                         saved=saved, persisted=persisted,
                         x=round(navigation.x, 1), y=round(navigation.y, 1))
-                inland = None if building.inside else bank_turn(image)
                 safe_ground = not (boundary or movement.boundary_phase in (1, 2, 3)
                                    or water.risk or water.surrounded or movement.river.active
                                    or movement.shore_direction is not None
@@ -483,8 +504,8 @@ def main() -> None:
                 roam_turn = None
                 if sample and heading:
                     roam_turn = guide.roam_turn(sample, heading)
-                    retreat = (last_health is not None and last_health < .72) or (
-                        movement.retreating and (last_health is None or last_health < .9))
+                    retreat = (last_health is not None and last_health < RETREAT_BELOW) or (
+                        movement.retreating and (last_health is None or last_health < RESUME_AT))
                     course = guide.course(sample, heading, now, retreat, escape=escape,
                                           navigation=navigation, hazard=orange)
                 lair = None
@@ -508,6 +529,7 @@ def main() -> None:
                                                 health=last_health,
                                                 obstacle_stall=obstacle_stall,
                                                 repeated_stall=repeated_stall,
+                                                near_totems=near_totems,
                                                 water_stall=water_stall,
                                                 blocked_turn=blocked_turn,
                                                 heading=heading,
@@ -554,7 +576,7 @@ def main() -> None:
                     else:
                         log("boss_search", timer=observation.timer, boss=boss_route.target,
                             number=boss_route.target_number, seen=boss_route.seen)
-                if sample and movement_result in ("foe_range", "critical_retreat_range", "totem_spacing",
+                if sample and movement_result in ("foe_range", "critical_retreat_range", "totem_spacing", "totem_orbit",
                                                   "roam_inward", "attack_escape", "orange_route"):
                     log("steering", action=movement_result, target=sample.kind, serial=sample.serial,
                         distance_m=round(math.hypot(*sample.target), 2) if sample.target else None,

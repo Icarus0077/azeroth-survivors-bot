@@ -33,6 +33,13 @@ _DEFAULT_USER_GOALS = {
                         "Blijf bewegen en ontwijk rode en oranje aanvallen."),
     "totems_per_run": 100,
     "totem_spacing_meters": 5,
+    "totem_positioning": ("Blijf in beweging tussen recente totems en plaats ze dichter bij elkaar. "
+                          "Ga bij gevaar direct weg en keer terug zodra de route veilig is."),
+    "group_attacks": ("Vlucht direct bij een groepsaanval, ook zonder geselecteerde elite of baas. "
+                      "Onderbreek het zoeken naar kisten en behoud het gevechtsdoel."),
+    "health_loss": "Neem bij snel gezondheidsverlies eerder afstand, ook bij gewone vijanden.",
+    "spell_priority": ("Geef Healing Wave en een kortere cooldown voor genezing extra voorrang. "
+                       "Kies ook kortere cooldowns voor Magma Totem en Searing Totem."),
     "totem_status": ("Het aantal is een minimum per run en de afstand een richtwaarde. "
                      "Het spel plaatst totems automatisch. ZoneGuide schat het aantal en de afstand."),
     "caches": "Zoek kisten en open ze zodra Gold ≥ cacheprijs en de route veilig is.",

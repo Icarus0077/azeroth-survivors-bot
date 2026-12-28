@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from bot.hazards import OrangeHazard
 from bot.keyboard import VK
-from bot.minimap import CacheBudget
+from bot.minimap import CacheBearing, CacheBudget
 from bot.movement import Movement
 from bot.obstacles import NavigationMemory
 from bot.terrain import WaterEstimate
@@ -22,6 +22,80 @@ BASE = Reading(None, None, 0, 0, 0, None, None, (0, 0), 0,
 
 
 class GuidedRoutes(unittest.TestCase):
+    def test_circle_yields_to_pack_locked_foe_and_chest_in_all_zones(self):
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                g, nav, move, keys = Guide(), NavigationMemory(), Movement(1), Mock()
+                p = replace(BASE, zone=zone, last_totem=(0, 0), totems=2, cooldown=4)
+                g.observe(p, 0)
+                self.assertTrue(g.can_circle(p, 0, nav))
+                course = g.course(p, EAST, 0)
+                with patch.object(move, "_wait", return_value=None):
+                    options = dict(guided=True, heading=EAST, near_totems=True)
+                    self.assertEqual(move.step(keys, False, DRY, None, course=course, **options),
+                                     "totem_orbit")
+                    held = [c.args[0] for c in keys.hold.call_args_list]
+                    self.assertEqual(held, [VK["W"], VK["D"]])
+                    keys.release.assert_not_called()
+                    chest = CacheBearing(8, 8, 0)
+                    escape = g.course(p, EAST, 1, escape=True)
+                    self.assertEqual(move.step(keys, False, DRY, chest, escape=True,
+                                               course=escape, **options), "attack_escape")
+                    self.assertIsNone(move.totem_turn)
+                    self.assertEqual(move.step(keys, False, DRY, chest, course=course, **options),
+                                     "cache_seek")
+                    enemy = replace(p, kind="boss", target=(6, 0))
+                    self.assertFalse(g.can_circle(enemy, 2, nav))
+                    self.assertLess(g.course(enemy, EAST, 2).forward, 0)
+                    self.assertFalse(g.can_circle(replace(p, position=(40, 4)), 3, nav))
+                    nav.remember((0, -1), "D", 4, boundary=True)
+                    self.assertFalse(g.can_circle(p, 4, nav))
+
+    def test_keep_totems_on_the_safe_side_of_a_boss_fight(self):
+        g = Guide()
+        foe = replace(BASE, kind="boss", target=(12, 0), last_totem=(0, -8), cooldown=3)
+        route = g.course(foe, EAST, 1)
+        self.assertLess(route.right, 0)
+        self.assertLessEqual(route.forward, .4)
+        retreat = g.course(foe, EAST, 2, escape=True)
+        self.assertLess(retreat.forward, -.9)
+
+    def test_no_continuous_turn_at_the_bank(self):
+        move, keys = Movement(1), Mock()
+        p = replace(BASE, last_totem=(0, 0), cooldown=3)
+        with patch.object(move, "_wait", return_value=None):
+            action = move.step(keys, False, DRY, None, guided=True, inland=15,
+                               near_totems=True, course=Guide().course(p, EAST, 0))
+        self.assertNotEqual(action, "totem_orbit")
+        self.assertIsNone(move.totem_turn)
+
+    def test_return_to_totems_after_recovery(self):
+        move, keys = Movement(1), Mock()
+        p = replace(BASE, last_totem=(0, 0), cooldown=3)
+        with patch.object(move, "_wait", return_value=None):
+            for hp, retreat in ((.8, False), (.79, True), (.91, True), (None, True), (.92, False)):
+                action = move.step(keys, False, DRY, None, guided=True, near_totems=True,
+                                   health=hp, course=Guide().course(p, EAST, 0))
+                self.assertEqual(move.retreating, retreat)
+                self.assertEqual(action == "totem_orbit", not retreat)
+
+    def test_centre_uses_only_recent_nearby_casts_in_same_frame_of_reference(self):
+        g = Guide()
+        a = replace(BASE, last_totem=(0, 0), totems=2, cooldown=3)
+        g.observe(a, 1)
+        b = replace(a, position=(6, 0), totems=4, tick=10)
+        g.observe(b, 2)
+        self.assertEqual(g.totem_centre(b, 2), (-2, 0))
+        # Moving the player must not move either of the two previous casts.
+        c = replace(b, position=(4, 0), last_totem=(2, 0), tick=20)
+        g.observe(c, 3)
+        self.assertEqual(g.totem_centre(c, 3), (0, 0))
+        self.assertEqual(g.totem_centre(c, 8), (2, 0))
+        self.assertIsNone(g.totem_centre(replace(c, last_totem=(-32, 0)), 3))
+        self.assertIsNone(g.totem_centre(replace(c, cooldown=None), 3))
+        g.observe(replace(a, tick=30, totems=1), 4)
+        self.assertFalse(g.casts)
+
     def test_outward_boss_escape_and_cache_preference_in_all_zones(self):
         self.assertEqual(len(ZONES[1:]), 13)
         for zone in ZONES[1:]:
@@ -86,15 +160,18 @@ class GuidedRoutes(unittest.TestCase):
                                guided=True, focus_enemy=True, health=.4)
         self.assertEqual(action, "boundary_backtrack")
 
-    def test_feralas_health_drop_triggers_immediate_escape_with_valid_target(self):
+    def test_rapid_damage_triggers_immediate_escape_even_without_a_locked_enemy(self):
         far = replace(BASE, target=(12.42, 0), kind="elite")
         close = replace(far, target=(5.27, 0))
         self.assertTrue(Guide.quick_retreat(far, 1, .551))
         self.assertTrue(Guide.quick_retreat(close, .551, .503))
         self.assertFalse(Guide.quick_retreat(far, .551, .503))
-        self.assertFalse(Guide.quick_retreat(close, 1, .83))
-        self.assertFalse(Guide.quick_retreat(None, 1, .2))
-        self.assertFalse(Guide.quick_retreat(BASE, 1, .2))
+        self.assertTrue(Guide.quick_retreat(close, 1, .83))
+        self.assertTrue(Guide.quick_retreat(None, 1, .2))
+        self.assertTrue(Guide.quick_retreat(BASE, 1, .2))
+        self.assertFalse(Guide.quick_retreat(BASE, 1, .91))
+        self.assertFalse(Guide.quick_retreat(None, None, .75))
+        self.assertTrue(Guide.quick_retreat(close, .81, .78))
         self.assertFalse(Guide.quick_retreat(close, 1, None))
 
     def test_injured_sharp_turn_gets_at_most_one_safe_follow_up(self):
@@ -136,12 +213,14 @@ class GuidedRoutes(unittest.TestCase):
                 self.assertGreater(abs(path.right), .3)
                 self.assertAlmostEqual(math.hypot(path.forward, path.right), 1)
                 self.assertLess(g.course(replace(far, cooldown=5), EAST, 2).forward, 0)
-                self.assertIsNone(g.course(replace(far, cooldown=5, last_totem=(-6, 0)), EAST, 2))
+                near = replace(far, cooldown=5, last_totem=(-6, 0))
+                self.assertLess(g.course(near, EAST, 2).forward, 0)
                 self.assertIsNone(g.course(far, EAST, 2, retreating=True))
                 foe = replace(far, kind="elite", target=(-5, 0))
                 self.assertGreater(g.course(foe, EAST, 2).forward, .9)
-                self.assertGreater(g.course(replace(far, last_totem=(-2, 0),
-                                                    cooldown=.5), EAST, 2).forward, 0)
+                close = g.course(replace(far, last_totem=(-2, 0), cooldown=.5), EAST, 2)
+                self.assertGreater(abs(close.right), .9)
+                self.assertAlmostEqual(math.hypot(2+5*close.forward, 5*close.right), 5)
 
     def test_cooldown_stays_relevant_after_100_and_healing_stays_first(self):
         g = Guide()

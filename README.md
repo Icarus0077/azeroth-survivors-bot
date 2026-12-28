@@ -60,11 +60,15 @@ Als er geen actief gevecht of gevaar is en `Gold ≥ cacheprijs`, kiest de bot u
 
 ### Spreuken en uitrusting
 
-Bij nieuwe spreuken is de volgorde **Healing Wave → Magma Totem → Frost Shock → Searing Totem**. Kortere Healing Wave-cooldown gaat altijd voor. Een kleine extra healing-bonus op rang 8 of hoger krijgt geen automatische voorrang boven een grote verbetering voor schade of aanvalsgebied. Lightning Bolt wordt overgeslagen zodra een van deze vier spreuken op dezelfde level-up beschikbaar is, ook als Lightning Bolt Legendary is. Voor ringen zoekt de bot Master Dragonslayer's Ring en Quick Strike Ring; Blooddrinker's Band is de vervanger totdat Quick Strike beschikbaar is. Voor trinkets kiest hij Blackhand's Breadth en daarna Star of Mystaria of Talisman of Ephemeral Power. Voor het amulet kiest hij Amulet of the Ancients (de Magma Totem-Legendary) of The Eye of Hakkar. De genoemde schatten gaan vóór andere Legendary-aanbiedingen. De bot herkent ook de verkorte namen die OCR op kaarten leest.
+Bij nieuwe spreuken is de volgorde **Healing Wave → Magma Totem → Frost Shock → Searing Totem**. De bot geeft kortere cooldowns voor Healing Wave en extra genezing ook op hoge rang voorrang. Onder 90% gezondheid kiest hij Healing Wave ook als de bonus op de kaart onleesbaar is. Lightning Bolt wordt overgeslagen zodra een van deze vier spreuken op dezelfde level-up beschikbaar is, ook als Lightning Bolt Legendary is.
 
-Het spel plaatst Magma Totem en Searing Totem automatisch. De doelen in `artifacts/bot_memory.json` zijn minstens 100 totems per run en ongeveer één per 5 meter. De bot gebruikt de voortgang bij zijn keuze voor kortere cooldowns. Rond de volgende plaatsing probeert hij ruimte te houden ten opzichte van de vorige totem. De schatting combineert wijzigingen in het aantal actieve totems met het opnieuw starten van cooldowns. `summary.json` bevat het geschatte totaal en de gemiddelde afstand tussen waargenomen plaatsingen. Gelijktijdige en gemiste plaatsingen kunnen de meting beïnvloeden. Zonder metingen staat er `null`.
+Voor ringen zoekt de bot Master Dragonslayer's Ring en Quick Strike Ring. Blooddrinker's Band is de vervanger totdat Quick Strike beschikbaar is. Voor trinkets kiest hij Blackhand's Breadth en daarna Star of Mystaria of Talisman of Ephemeral Power. Voor het amulet kiest hij Amulet of the Ancients (de Magma Totem-Legendary) of The Eye of Hakkar. De genoemde schatten gaan vóór andere Legendary-aanbiedingen. De bot herkent ook de verkorte namen die OCR op kaarten leest.
 
-De bot probeert beide totemspreuken vroeg te leren. Vanaf spelminuut 4, 8 en 12 krijgen kortere cooldowns en langere duur steeds meer gewicht. Een grote totemverbetering kan dan een minder nuttige Legendary-aanvalskaart verslaan. Bij weinig gezondheid blijft overleven voorgaan. De `card`-regels in `events.jsonl` bevatten de spelklok voor controle van deze keuzes.
+Het spel plaatst Magma Totem en Searing Totem automatisch. De doelen in `artifacts/bot_memory.json` zijn minstens 100 totems per run en ongeveer 5 meter tussen plaatsingen. Op vrij terrein loopt de Shaman korte bochten rond de laatste totems. Tijdens een gevecht kiest hij waar mogelijk de kant van de totems en houdt hij afstand van de vijand. Een uitweg bij gevaar, veilige zonegrenzen en obstakels gaan voor. ZoneGuide geeft de precieze werkingsradius van de totems niet door.
+
+De schatting combineert wijzigingen in het aantal actieve totems met het opnieuw starten van cooldowns. `summary.json` bevat het geschatte totaal en de gemiddelde afstand tussen waargenomen plaatsingen. Gelijktijdige en gemiste plaatsingen kunnen de meting beïnvloeden. Zonder metingen staat er `null`.
+
+De bot probeert beide totemspreuken vroeg te leren. Zodra hij de kans krijgt om hun cooldown te verkorten, mag die verbetering voorgaan op een Legendary-aanvalskaart. Vanaf spelminuut 4, 8 en 12 krijgen kortere cooldowns en langere duur steeds meer gewicht. De `card`-regels in `events.jsonl` bevatten de spelklok voor controle van deze keuzes.
 
 ### Eén tegenstander tegelijk
 
@@ -97,6 +101,8 @@ In alle zones reageert de bot op `You cannot leave the battlefield`, ook wanneer
 ### Rode en oranje aanvallen
 
 De bot herkent rode en oranje aanvalsvlakken, ringen bij de voeten en gedeeltelijke rode bogen voor de speler. Bij direct gevaar wijkt hij al uit vóór de tragere tekstherkenning. Hij controleert daarbij ook bekende grenzen. Bij een actieve waarschuwing als `Get away` neemt hij afstand van de vijand, ook zonder rode cirkel. Oude chatregels tellen niet mee. Na de aanval hervat hij hetzelfde gevecht. Water, gebouwen en obstakels blijven voorrang houden.
+
+Bij een groepsmelding zoals `A pack hunts you!` midden in beeld vlucht de Shaman direct, ook zonder geselecteerde tegenstander. Bij een verlies van minstens 12 procentpunt gezondheid binnen twee seconden neemt hij meteen afstand. Meerdere kleine treffers tellen samen. Onder 80% gezondheid trekt hij zich terug totdat hij minstens 92% heeft. De bot onderbreekt daarbij het zoeken naar kisten. In `events.jsonl` staan de meldingen als `escape_warning` en `health_warning`.
 
 De herkenning is afgestemd op het zichtbare spelvenster in Arathi Basin. Een andere schermindeling, gevechtseffecten, andere gevels of een uitgang zonder zichtbaar gras kunnen de herkenning verstoren. Met `.venv\Scripts\python.exe -m unittest discover -s tests` kun je de tests uitvoeren zonder het spel te bedienen.
 

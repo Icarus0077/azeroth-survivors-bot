@@ -208,11 +208,14 @@ class SharedRulesTests(unittest.TestCase):
         sample = replace(SAMPLE, totems=100, last_totem=(-6, 0), last_gap=12, cooldown=.6)
         guide.observe(sample, 10)
         self.assertTrue(guide.needs_totems(930, 960))
-        self.assertGreater(guide.course(sample, EAST, 10).forward, 0)
-        self.assertEqual(Guide().course(sample, EAST, 10).forward, 0)
+        route = guide.course(sample, EAST, 10)
+        self.assertAlmostEqual(math.hypot(6+5*route.forward, 5*route.right), 7)
+        default = Guide().course(sample, EAST, 10)
+        self.assertAlmostEqual(math.hypot(6+5*default.forward, 5*default.right), 5)
         guide.observe(replace(sample, totems=123, tick=4), 11)
         self.assertFalse(guide.needs_totems(940, 960))
-        self.assertIsNone(guide.course(replace(sample, cooldown=6), EAST, 11))
+        self.assertIsNotNone(guide.course(replace(sample, cooldown=6), EAST, 11))
+        self.assertIsNone(guide.course(replace(sample, cooldown=None), EAST, 11))
         self.assertEqual(Guide.from_memory({"user_goals": {"totems_per_run": -1,
                                                              "totem_spacing_meters": math.nan}}).goal, 100)
 

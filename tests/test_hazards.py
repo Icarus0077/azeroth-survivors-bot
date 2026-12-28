@@ -6,12 +6,34 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from bot.buildings import BuildingEstimate
-from bot.hazards import OrangeHazard, detect_orange_hazard, escape_warning
+from bot.hazards import HealthWindow, OrangeHazard, detect_orange_hazard, escape_warning
 from bot.keyboard import VK
 from bot.minimap import CacheBearing
 from bot.movement import Movement
 from bot.terrain import WaterEstimate
 from bot.vision import TextLine
+
+
+class EarlyEscapeTests(unittest.TestCase):
+    def test_group_warning_only_counts_in_centre(self):
+        for warning in ("A pack hunts you!", "A swarm surrounds you!",
+                        "A wall of foes closes in!", "A stampede charges through!"):
+            with self.subTest(warning=warning):
+                self.assertTrue(escape_warning((TextLine(warning, .5, .37, 1),)))
+                self.assertFalse(escape_warning((TextLine(warning, .12, .86, 1),)))
+        self.assertTrue(escape_warning((TextLine("A PACK", .5, .33, 1),
+                                        TextLine("hunts YOU!", .5, .36, 1))))
+        self.assertFalse(escape_warning((TextLine("A cache needs 470 gold", .5, .35, 1),)))
+
+    def test_recent_hits_add_up_and_expire(self):
+        hp = HealthWindow()
+        hp.observe(1, 1.)
+        hp.observe(1.6, .94)
+        self.assertIsNone(hp.observe(1.7, None))
+        self.assertEqual(hp.observe(2.2, .86), 1.)
+        self.assertEqual(hp.observe(2.3, .86), .86)
+        hp.observe(3, .99)
+        self.assertEqual(hp.observe(5.1, .77), .77)
 
 
 class OrangeVisionTests(unittest.TestCase):

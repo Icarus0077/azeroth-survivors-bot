@@ -237,9 +237,9 @@ def _spell_bonus_score(changes: list[tuple[float, str]]) -> float:
     points = 0.0
     for change, effect in changes:
         if effect.startswith("cooldown reduction"):
-            points += min(45, max(-45, change * 3.1))
+            points += min(52, max(-52, change * 4))
         elif effect.startswith("cooldown"):
-            points += min(45, max(-45, -change * 3.1))
+            points += min(52, max(-52, -change * 4))
         elif re.match(r"area\b", effect):
             points += min(45, max(-45, change * 1.4))
         elif re.match(r"(?:(?:spell|totem|effect|buff)s?\s+)?duration\b", effect):
@@ -282,7 +282,7 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     """Learn the requested spells first, then weigh rarity and useful upgrades."""
     priorities = {
         "magma totem": 36,
-        "healing wave": 30,
+        "healing wave": 35,
         "frost shock": 26,
         "searing totem": 20,
         "earth shock": 18,
@@ -324,15 +324,6 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         points += totem_growth(card, changes)
         if name == "healing wave" and known_spells is not None and name not in known_spells:
             points += 8
-        if name == "healing wave" and health is not None:
-            rank = re.search(r"\brank\s+(\d+)\b", column)
-            mature = rank is not None and int(rank.group(1)) >= 8
-            if health < .25:
-                points += 8 if mature else 55
-            elif health < .5:
-                points += 5 if mature else 25
-            elif health < .7:
-                points += 2 if mature else 10
         if card.is_new:
             points -= 3
         if name == "unknown":
@@ -342,9 +333,8 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     preferred = set(PREFERRED_SPELLS)
     if any(canonical_spell(card.name) in preferred for card in cards):
         cards = tuple(card for card in cards if canonical_spell(card.name) != "lightning bolt")
-    # Learn the heal first, and take its early ranks or explicit cooldown
-    # reductions before attack rarity. A small healing increase at high rank
-    # should not repeatedly displace a large area or damage upgrade.
+    # Healing cooldowns and emergency healing still matter at high rank.
+    # Rank and name are often legible even when the bonus text is obscured.
     healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
     if healing:
         def healing_priority(card: Card) -> float:
@@ -356,9 +346,11 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
             rank = re.search(r"\brank\s+(\d+)\b", column)
             if reduction > 0:
                 return 80 + reduction
-            if rank and int(rank.group(1)) < 5:
+            if rank and int(rank.group(1)) < 7:
                 return 60
-            if health is not None and health < .7 and (rank is None or int(rank.group(1)) < 8):
+            if health is not None and health < .90:
+                return 55
+            if any(gain > 0 and "healing" in effect for gain, effect in changes):
                 return 50
             return 0
 
@@ -374,13 +366,11 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
                          and canonical_spell(card.name) in missing]
         if new_preferred:
             return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(canonical_spell(card.name)))
-    if needs_totems and health is not None and health >= .72:
-        # A long run can exceed the count target while still leaving wide
-        # gaps. Prefer faster casts after healing and learning the build.
-        faster = [card for card in cards if canonical_spell(card.name) in TOTEM_SPELLS
-                  and cooldown_gain(_changes(_card_text(card, lines))) > 0]
-        if faster:
-            return max(faster, key=lambda card: score(card, include_rarity=False))
+    # Do not wait for a late wave or a missed spacing goal to speed up casts.
+    faster = [card for card in cards if canonical_spell(card.name) in TOTEM_SPELLS
+              and cooldown_gain(_changes(_card_text(card, lines))) > 0]
+    if faster:
+        return max(faster, key=lambda card: score(card, include_rarity=False))
     if missing:
         # Keep free spell slots for the requested build when no requested new spell appears.
         existing = [card for card in cards if not card.is_new and card.name != "UNKNOWN"]
@@ -394,12 +384,6 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
             if score(best_totem) >= score(best_legendary) + 8:
                 return best_totem
         return best_legendary
-    # Do not keep upgrading attacks while leaving the last spell slot empty
-    # if the game explicitly offers a first Healing Wave for that slot.
-    for card in cards:
-        if (card.is_new and canonical_spell(card.name) == "healing wave"
-                and re.search(r"\b6\s*/\s*6\b", _card_text(card, lines))):
-            return card
     return max(cards, key=score)
 
 

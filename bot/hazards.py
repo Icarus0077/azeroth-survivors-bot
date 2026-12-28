@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
+import re
 
 import cv2
 import numpy as np
@@ -11,11 +13,44 @@ from PIL import Image
 from bot.vision import TextLine
 
 
+RETREAT_BELOW = .80
+RESUME_AT = .92
+RAPID_LOSS = .12
+
+
+def rapid_loss(peak: float | None, health: float) -> bool:
+    return peak is not None and peak - health >= RAPID_LOSS - 1e-9
+
+
+@dataclass
+class HealthWindow:
+    """Keep the peak of the last two seconds, even across fast dodge frames."""
+    readings: deque[tuple[float, float]] = field(default_factory=deque)
+
+    def reset(self) -> None:
+        self.readings.clear()
+
+    def observe(self, now: float, health: float | None) -> float | None:
+        while self.readings and now - self.readings[0][0] > 2:
+            self.readings.popleft()
+        if health is None:
+            return None
+        peak = max((value for _, value in self.readings), default=health)
+        if rapid_loss(peak, health):
+            # A single large hit must not retrigger on every following frame.
+            self.reset()
+        self.readings.append((now, health))
+        return peak
+
+
 def escape_warning(lines: tuple[TextLine, ...]) -> bool:
     """Only react to an active centre banner. Chat retains old instructions."""
     text = " ".join(line.text.casefold() for line in lines if .23 < line.x < .77 and .24 < line.y < .50)
-    return any(phrase in text for phrase in
-               ("tether drains", "break the tether", "get away", "move away", "run away", "move out of"))
+    text = re.sub(r"[^a-z]+", " ", text)
+    return any(phrase in text for phrase in (
+        "tether drains", "break the tether", "get away", "move away", "run away", "move out of",
+        "pack hunts you", "swarm surrounds you", "wall of foes closes in", "stampede charges through",
+    ))
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@ import math
 import numpy as np
 from PIL import Image
 
-from bot.hazards import OrangeHazard
+from bot.hazards import OrangeHazard, RETREAT_BELOW, rapid_loss
 from bot.minimap import CacheBearing, CacheBudget
 from bot.obstacles import Avoidance, NavigationMemory
 
@@ -137,6 +137,9 @@ class Guide:
     bypass_until: float = 0
     orbit: int = 1
     gaps: deque[float] = field(default_factory=lambda: deque(maxlen=6))
+    # ZoneGuide publishes the latest cast, not an exact list of live radii.
+    # Keep a few recent measured spots in the current coordinate system.
+    casts: deque[tuple[float, Point]] = field(default_factory=lambda: deque(maxlen=4))
     _totem_offset: int = 0
     _kill_offset: int = 0
     _serial_offset: int = 0
@@ -179,14 +182,21 @@ class Guide:
                 self._kill_offset = self.last.kills
                 self._serial_offset = self.last.serial
             self.terrain.reset()
+            self.casts.clear()
             self.bypass_position = None
             self._stall_origin = None
         if self._stall_origin is not None and math.dist(sample.position, self._stall_origin) >= 2.5:
             # Leaving and coming back to the same log is a new approach.
             self._stall_origin = None
         total = max(self.last.totems if self.last else 0, sample.totems+self._totem_offset)
-        if self.last and total > self.last.totems and sample.last_gap is not None:
-            self.gaps.append(sample.last_gap)
+        if self.last is None or total > self.last.totems:
+            if self.last and sample.last_gap is not None:
+                self.gaps.append(sample.last_gap)
+            if sample.last_totem is not None and sample.cooldown is not None:
+                tx, ty = sample.last_totem
+                # The two signed HUD bytes saturate beyond about 32 m.
+                if max(abs(tx), abs(ty)) < 31.75:
+                    self.casts.append((now, (sample.position[0]+tx, sample.position[1]+ty)))
         sample = replace(sample, totems=total,
                          kills=sample.kills+self._kill_offset, serial=sample.serial+self._serial_offset)
         self.last = sample
@@ -211,7 +221,7 @@ class Guide:
             return True
         # A large number of casts does not mean they are well distributed.
         # Count only distinct placement samples, including after the goal.
-        if len(self.gaps) >= 3 and sum(self.gaps)/len(self.gaps) > self.spacing * 1.35:
+        if len(self.gaps) >= 3 and sum(self.gaps)/len(self.gaps) > self.spacing * 1.1:
             return True
         return (self.last.totems < self.goal and
                 (self.last.totems <= self.goal * (seconds + 60) / duration
@@ -220,7 +230,7 @@ class Guide:
     def chest(self, sample: Reading, heading: Point, now: float,
               budget: CacheBudget, health: float | None,
               navigation: NavigationMemory | None = None) -> CacheBearing | None:
-        if sample.kind or not budget.affordable(now) or (health is not None and health < .72):
+        if sample.kind or not budget.affordable(now) or (health is not None and health < RETREAT_BELOW):
             return None
         routes = []
         for vec in (sample.cache, sample.alternate):
@@ -274,11 +284,13 @@ class Guide:
     @staticmethod
     def quick_retreat(sample: Reading | None, previous_hp: float | None,
                       hp: float | None) -> bool:
-        if not sample or not sample.target or hp is None or hp >= .72:
+        if hp is None:
             return False
-        # Get a head start on a closing enemy before a full OCR pass.
-        return (math.hypot(*sample.target) < 9
-                or (previous_hp is not None and previous_hp - hp >= .18))
+        # A pack of ordinary enemies has no locked ZoneGuide target.
+        if rapid_loss(previous_hp, hp):
+            return True
+        return bool(sample and sample.target and hp < RETREAT_BELOW
+                    and math.hypot(*sample.target) < 10)
 
     @staticmethod
     def outward(sample: Reading, heading: Point) -> bool:
@@ -308,23 +320,51 @@ class Guide:
                 return True
         return self.guard(sample, rear, navigation, now) is not None
 
-    def _spacing_path(self, sample: Reading, heading: Point) -> Point | None:
-        """Bend around the last cast early enough to close a wide gap."""
+    def totem_centre(self, sample: Reading, now: float) -> Point | None:
+        """Local centre biased towards the latest totem, in player coordinates."""
         if sample.last_totem is None or sample.cooldown is None:
             return None
-        distance = math.hypot(*sample.last_totem)
-        # A wide gap needs more steering time than a small correction.
-        lead = 5.5 if distance > 2 * self.spacing else 3.5
-        if distance < .5 or sample.cooldown > lead:
+        tx, ty = sample.last_totem
+        if max(abs(tx), abs(ty)) >= 31.75:
             return None
-        x, y = unit(sample.last_totem)
-        if distance < self.spacing and sample.cooldown <= 1.2:
-            return -x, -y
-        # A tangent keeps the player moving. Spiral back towards the ring
-        # when too far out, without doubling back through the last cast.
-        inward = max(-.55, min(.88, (distance-self.spacing-1) / self.spacing))
+        # Ignore distant or old casts after a long chase. Each fresh
+        # reading remains authoritative, even if an earlier cast was missed.
+        x, y, weight = 2*tx, 2*ty, 2
+        for at, (cx, cy) in self.casts:
+            dx, dy = cx - sample.position[0], cy - sample.position[1]
+            if 0 <= now-at <= 6 and .5 < math.hypot(dx-tx, dy-ty) <= 2*self.spacing:
+                x, y, weight = x+dx, y+dy, weight+1
+        return x/weight, y/weight
+
+    def can_circle(self, sample: Reading, now: float, navigation: NavigationMemory) -> bool:
+        """Only continue a walking circle on clear ground near the casts."""
+        if sample.kind or sample.target or math.hypot(*sample.position) > 34:
+            return False
+        centre = self.totem_centre(sample, now)
+        if centre is None or math.hypot(*centre) > 1.2 * self.spacing:
+            return False
+        return not any(self._blocked(path, now, navigation) for path in ARCS)
+
+    def _spacing_path(self, sample: Reading, heading: Point, now: float) -> Point | None:
+        """Keep circling inside the recent casts, including between cooldowns."""
+        centre = self.totem_centre(sample, now)
+        if centre is None:
+            return None
+        distance = math.hypot(*centre)
+        if distance < .5:
+            # Start a curve instead of running straight out of a fresh cast.
+            hx, hy = heading
+            return .6*hx - .8*self.orbit*hy, .6*hy + .8*self.orbit*hx
+        x, y = unit(centre)
+        # Aim the end of the next stride at the desired radius. A purely
+        # tangential stride would increase distance on every frame.
+        stride = min(self.spacing, 5.)
+        radius = self.spacing if sample.cooldown <= 1.2 else .85 * self.spacing
+        inward = (distance**2 + stride**2 - radius**2) / (2 * distance * stride)
+        inward = max(-.55, min(.92, inward))
         side = math.sqrt(1 - inward**2)
-        if -y*heading[0] + x*heading[1] < 0:
+        tangent = -y*heading[0] + x*heading[1]
+        if tangent < -.1 or (abs(tangent) <= .1 and self.orbit < 0):
             side = -side
         return inward*x - side*y, inward*y + side*x
 
@@ -336,7 +376,7 @@ class Guide:
         distance = math.hypot(*sample.target) if sample.target else 0
         enemy = unit(sample.target) if distance else None
         urgent = retreating or escape or hazard.risk or (enemy is not None and distance < 9)
-        spacing = None if urgent else self._spacing_path(sample, heading)
+        spacing = None if urgent else self._spacing_path(sample, heading, now)
         home = unit((-sample.position[0], -sample.position[1]))
         # This is a soft bias for *all* routes, not a fictional map boundary.
         # Near the outside it is cheaper to kite sideways than to keep
@@ -357,6 +397,11 @@ class Guide:
             preferred = unit((heading[0] - 2*side*heading[1], heading[1] + 2*side*heading[0]))
         elif self.outward(sample, heading):
             preferred = home
+        elif escape:
+            # With no boss bearing, peel off towards the less exposed
+            # flank. Do not double back through a pack or head out of bounds.
+            side = 1 if hazard.safer_turn() == "D" else -1
+            preferred = unit((heading[0] - side*heading[1], heading[1] + side*heading[0]))
         elif spacing and not sample.kind:
             preferred = spacing
         else:
@@ -378,7 +423,9 @@ class Guide:
                     continue
                 score -= abs(approach - radial)
                 if spacing and 10 <= distance <= 17:
-                    score += 1.25 * dot(path, spacing)
+                    # Keep fighting the same unit on the totem side of
+                    # its orbit, without closing into melee range.
+                    score += 2.5 * dot(path, spacing)
             inward = dot(path, home)
             score += bias * ((1.7 if urgent else 2.5) * inward + min(0., inward))
             if hazard.risk:
