@@ -544,6 +544,11 @@ class Guide:
                     score -= .9
                 if enemy or hazard.risk:
                     score += 1.35 * abs(view.right) * max(0., view.forward)
+                elif not hazard.melee_side:
+                    # The target can vanish behind a dense pack while its
+                    # warning is still active. Continue through an open
+                    # diagonal instead of running straight down its lane.
+                    score += .8 * abs(view.right) * max(0., view.forward)
                 if self.outward(sample, path):
                     score -= 1.6
             if hazard.melee_side:

@@ -96,6 +96,13 @@ class TreasureTests(unittest.TestCase):
         self.assertEqual(choose_treasure((star, talisman), (),
                                          {"star of mystaria"}), star)
 
+    def test_existing_common_talisman_does_not_beat_a_new_epic_item(self):
+        offers = (Card(1, "Lifegiving Gem", "COMMON", False, .28, .54),
+                  Card(2, "Hand of Justice", "EPIC", False, .50, .54),
+                  Card(3, "Talisman of Ephemeral", "COMMON", False, .72, .54))
+        self.assertEqual(choose_treasure(offers, (),
+                                         {"talisman of ephemeral power"}), offers[1])
+
     def test_magma_amulet_then_eye_of_hakkar(self):
         magma = Card(1, "Amulet of the Ancients", "LEGENDARY", False, .28, .54)
         eye = Card(2, "The Eye of Hakkar", "RARE", False, .50, .54)

@@ -590,7 +590,11 @@ def choose_treasure(cards: tuple[Card, ...], lines: tuple[TextLine, ...],
             return False
         return True
 
-    preferred = [(card, item) for card, item in identified if item and allowed(item)]
+    # A weaker repeat of a ring or trinket already picked this run should not
+    # displace a different useful item merely because its name is a favorite.
+    preferred = [(card, item) for card, item in identified
+                 if item and allowed(item) and
+                 (item not in known_items or card.rarity in ("EPIC", "LEGENDARY"))]
     if preferred:
         return max(preferred, key=lambda pair: (
             PREFERRED_JEWELRY[pair[1]] + (20 if pair[1] not in known_items else 0)

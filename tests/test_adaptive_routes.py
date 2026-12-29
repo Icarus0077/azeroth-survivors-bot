@@ -19,6 +19,15 @@ BASE = Reading(None, None, 0, 0, 0, None, None, (0, 0), 0,
 
 
 class AdaptiveRoutes(unittest.TestCase):
+    def test_group_escape_uses_a_moving_diagonal_when_target_disappears(self):
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                guide = Guide()
+                player = replace(BASE, zone=zone, position=(0, 0), kind=None, target=None)
+                course = guide.course(player, EAST, 1, escape=True, swarm=True)
+                self.assertGreater(course.forward, .5)
+                self.assertGreater(abs(course.right), .3)
+
     def test_charge_can_exceed_walking_speed_but_never_carries_over_to_a_new_foe(self):
         for zone in ZONES[1:]:
             for kind in ("boss", "finalBoss"):

@@ -21,6 +21,24 @@ from bot.zoneguide import Reading
 
 
 class SoloRunTests(unittest.TestCase):
+    def test_weak_spell_offer_uses_visible_reroll_before_choosing(self):
+        cards = (Card(1, "Earth Shock", "COMMON", True, .28, .54),
+                 Card(2, "Lightning Bolt", "UNCOMMON", False, .50, .54),
+                 Card(3, "Flame Shock", "COMMON", True, .72, .54))
+        button = TextLine("Reroll 3", .68, .82, 1)
+        offer = Observation("level_up", (button,), cards, None, None, False)
+        victory = Observation("victory", (), (), None, "00:04", False)
+        picture = Mock(width=1000, height=800)
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(run, "click_client", return_value=True) as click:
+            path, _ = self.run_frames(Path(root), [None, None], [offer, victory], picture=picture)
+            events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+            reroll, = [e for e in events if e["kind"] == "reroll"]
+            self.assertEqual((reroll["screen"], reroll["remaining"], reroll["click_sent"]),
+                             ("level_up", 3, True))
+            self.assertFalse(any(e["kind"] == "card" for e in events))
+            click.assert_called_once_with(1, 680, 656)
+
     def test_chat_detection_only_for_movement_in_the_say_input(self):
         self.assertTrue(movement_in_chat((TextLine("Say: wswaw", .07, .93, 1),)))
         self.assertFalse(movement_in_chat((TextLine("Say: Hello", .07, .93, 1),)))

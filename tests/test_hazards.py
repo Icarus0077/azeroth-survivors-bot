@@ -43,7 +43,10 @@ class EarlyEscapeTests(unittest.TestCase):
         self.assertTrue(window.surrounded(4.99))
         self.assertFalse(window.can_regroup(4, 1.))
         window.damage(4, .45, True)
-        self.assertFalse(window.surrounded(5))
+        self.assertTrue(window.surrounded(5))
+        window.damage(7, .80, True)
+        self.assertTrue(window.surrounded(11.99))
+        self.assertFalse(window.surrounded(12))
         self.assertTrue(window.active(9))
 
     def test_runner_and_last_stand_require_live_hud(self):

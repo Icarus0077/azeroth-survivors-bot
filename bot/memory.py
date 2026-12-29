@@ -40,6 +40,9 @@ _DEFAULT_USER_GOALS = {
     "health_loss": "Neem bij snel gezondheidsverlies eerder afstand, ook bij gewone vijanden.",
     "spell_priority": ("Geef Healing Wave en een kortere cooldown voor genezing extra voorrang. "
                        "Kies ook kortere cooldowns voor Magma Totem en Searing Totem."),
+    "rerolls": ("Gebruik maximaal drie zichtbare Rerolls per run voor betere spreuken of items. "
+                "Neem voorkeursvaardigheden en gewenste sieraden direct; bewaar minstens één kans "
+                "voor een item en rol elk keuzescherm hoogstens eenmaal opnieuw."),
     "totem_targets": ("Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "
                       "+1 of meer extra doelwitten voor Magma Totem en Searing Totem. "
                       "Kies het grootste aantal extra doelwitten en daarna de meeste extra area."),

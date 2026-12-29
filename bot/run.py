@@ -27,6 +27,7 @@ from bot.memory import BotMemory, defeat_cause
 from bot.mouse import click_client
 from bot.movement import Movement
 from bot.obstacles import ForwardProgress, NavigationMemory, ObstacleTracker, WaterStallTracker
+from bot.reroll import Rerolls
 from bot.terrain import detect_water
 from bot.vision import (TOTEM_SPELLS, Vision, canonical_spell, choose_card, choose_treasure,
                         hud_health_fraction, movement_in_chat, preferred_jewelry,
@@ -83,6 +84,7 @@ def main() -> None:
     level_up_since = 0.0
     known_spells: set[str] = set()
     known_items: set[str] = set()
+    rerolls = Rerolls()
     last_health: float | None = None
     health_window = HealthWindow()
     last_game_seconds = 0
@@ -361,6 +363,7 @@ def main() -> None:
                     time.sleep(0.2)
                     continue
                 state_frame = None
+                rerolls.observe_state(observation.state, now)
                 if observation.state != last_state:
                     log("state", state=observation.state, timer=observation.timer, health=observation.health)
                     state_frame = f"state-{int(now-start):04d}-{observation.state}.png"
@@ -412,6 +415,9 @@ def main() -> None:
                                                  and now - level_up_since < 2.0):
                         time.sleep(0.25)
                         continue
+                    if not rerolls.offer_ready(observation.cards, observation.lines, now):
+                        time.sleep(0.25)
+                        continue
                     if observation.state == "level_up":
                         known_spells.update(canonical_spell(card.name) for card in observation.cards
                                             if card.name != "UNKNOWN" and not card.is_new)
@@ -423,6 +429,21 @@ def main() -> None:
                                                 if boss_route.zone else 16*60))
                                 if observation.state == "level_up" else
                                 choose_treasure(observation.cards, observation.lines, known_items))
+                        button = rerolls.choose_button(observation.state, observation.cards,
+                                                       card, observation.lines, known_items)
+                        if button is not None:
+                            frame = f"reroll-{int((now-start)*1000):07d}-{observation.state}.png"
+                            image.save(run_dir / frame)
+                            sent = click_client(hwnd, round(image.width * button.x),
+                                                round(image.height * button.y))
+                            log("reroll", screen=observation.state, remaining=rerolls.remaining,
+                                selected_instead=card.name, click_sent=sent, offer_frame=frame)
+                            if sent:
+                                rerolls.clicked(observation.state, observation.cards,
+                                                observation.lines, time.monotonic())
+                                last_click = time.monotonic()
+                            time.sleep(0.25)
+                            continue
                         item = preferred_jewelry(card, observation.lines) if observation.state == "treasure" else None
                         choices = [dict(c.__dict__,
                                         totem_extra_targets=totem_extra_targets(c, observation.lines),

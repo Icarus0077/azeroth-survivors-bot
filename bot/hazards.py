@@ -82,6 +82,11 @@ class EscapeWindow:
             duration = 6 if health <= .55 else 4 if hit else 2.5
             self.until = max(self.until, now + duration)
             self.direct_until = max(self.direct_until, now + duration)
+        if health is not None and now < self.swarm_until and (hit or health < RESUME_AT):
+            # A pack remains dangerous after its banner disappears. Keep
+            # choosing a breakout path while it is still landing hits.
+            self.swarm_until = max(self.swarm_until, now + 5)
+            self.direct_until = max(self.direct_until, self.swarm_until)
 
     def close_enemy(self, now: float) -> None:
         self.until = max(self.until, now + 2.5)
@@ -91,7 +96,7 @@ class EscapeWindow:
         # A distant auto-target can remain selected while the player is safe.
         # Repeated close labels and damage keep the escape active independently.
         if reason == "swarm":
-            self.swarm_until = now + 4
+            self.swarm_until = now + 6
             self.direct_until = max(self.direct_until, self.swarm_until)
         if reason and not (reason == "runner" and self.runner_visible):
             duration = {"last_stand": 6, "runner": 3, "reinforcements": 3}.get(reason, 4)

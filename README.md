@@ -50,6 +50,9 @@ De bot leest screenshots van het speltabblad met OCR op 75% van de schermgrootte
 
 Bij level-ups leert de bot eerst de ontbrekende voorkeursspreuken. Tot die vier compleet zijn telt de zeldzaamheidsbonus niet mee. De bot kiest extra doelen, kortere cooldowns, meer bereik en langere duur. Ook bonussen voor schade, genezing, gezondheid en critical strike tellen mee. Hij vergelijkt bij upgrades de oude en de nieuwe waarde. Zo levert −15% naar −24% cooldowns 9 procentpunten winst op.
 
+Bij een zwak aanbod kan de bot tijdens een run maximaal drie keer **Reroll** gebruiken. Hij leest de zichtbare teller op het keuzescherm, bewaart minstens één kans voor een item en rolt een scherm hoogstens eenmaal opnieuw. Een aangeboden Healing Wave, andere voorkeursvaardigheid of gewenst sieraad houdt voorrang. Na de klik wacht hij op de nieuwe kaarten voordat hij er een kiest.
+Een Common of Uncommon sieraad dat in dezelfde run al is gekozen, verdringt geen nieuw nuttig item alleen vanwege de voorkeursnaam.
+
 ### ZoneGuide en kisten
 
 ZoneGuide leest de [uitbreidingsgegevens van het spel](https://github.com/HejAsh/azeroth-survivors-addon-skill/blob/main/addon_docs.md) en toont boven in beeld een kleine zwart-witte strook. De bot leest die uit dezelfde screenshots als de rest van het spel. De uitbreiding bedient het spel niet en schrijft geen save. Het ZIP-bestand is ook afzonderlijk te maken met `.venv\Scripts\python.exe addon\build.py`.
