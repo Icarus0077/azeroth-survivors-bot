@@ -178,7 +178,8 @@ class Movement:
              rear_blocked: bool = False, guided: bool = False,
              lair: CacheBearing | None = None, escape: bool = False,
              roam_turn: str | None = None, outward: bool = False,
-             repeated_stall: bool = False, near_totems: bool = False) -> str:
+             repeated_stall: bool = False, near_totems: bool = False,
+             preview_stall: bool = False) -> str:
         now = time.monotonic()
         previous_turn, self.totem_turn = self.totem_turn, None
         follow_reverse = now < self.retreat_reverse_until
@@ -328,6 +329,27 @@ class Movement:
             self.roam_phase_since = time.monotonic()
             return self._pulse(keyboard, "W", .45, "shore_escape")
         self.shore_direction = None
+        under_attack = escape or self.retreating or orange.risk
+        wall_turn = None
+        if building.wall_side and (under_attack or building.obstacle_turn or preview_stall):
+            wall_turn = "A" if building.wall_side == "right" else "D"
+        if (preview_stall and (building.obstacle_turn or wall_turn)
+                and not (self.boundary_pending or self.boundary_phase or self.obstacle_pending)):
+            # A series of small alternating turns can leave us facing the
+            # same trunk. Turn farther once, then check the new view before
+            # moving. Never reverse into a pack or jump towards an edge.
+            self.visual_turn = wall_turn or self.visual_turn or building.obstacle_turn
+            self.visual_steps, self.visual_until = 0, now + 2.5
+            self.cache_best_distance = float("inf")
+            return self._pulse(keyboard, self.visual_turn, .55, "obstacle_reorient")
+        # A flank can be blocked even before the obstacle reaches the
+        # centre. If no course clears both the pack and the wall, rotate
+        # and recheck instead of walking into either one.
+        if (wall_turn and not building.obstacle_turn and not obstacle_stall
+                and not (self.boundary_pending or self.boundary_phase or avoidance)
+                and (course is None or (course.right if wall_turn == "A" else -course.right) > 1e-6)):
+            self.visual_turn, self.visual_until = wall_turn, now + 1
+            return self._pulse(keyboard, wall_turn, .25, "obstacle_preview")
         if (obstacle_stall and repeated_stall and guided and heading is not None
                 and now - self.last_jump_at >= 10 and self.obstacle_pending
                 and not (boundary_message or self.boundary_pending or self.boundary_phase
@@ -355,13 +377,19 @@ class Movement:
             if now > self.visual_until or self.visual_turn is None:
                 self.visual_steps = 0
                 self.visual_turn = building.obstacle_turn
-            if avoidance and avoidance.boundary and heading:
+            if wall_turn:
+                # Only rotate here. The next step checks the remembered
+                # boundary again before walking on the new heading.
+                self.visual_turn = wall_turn
+            elif avoidance and avoidance.boundary and heading:
                 cross = heading[0]*avoidance.heading[1] - heading[1]*avoidance.heading[0]
                 if abs(cross) > .15:
                     self.visual_turn = "D" if cross > 0 else "A"
-            elif (self.visual_steps == 0 and (orange.risk or self.retreating or escape)
-                  and course and abs(course.right) > .45):
+            elif (under_attack and course and abs(course.right) > .45
+                  and (self.visual_steps == 0 or orange.melee_side or avoidance)):
                 self.visual_turn = "D" if course.right > 0 else "A"
+            elif under_attack and orange.melee_side in ("left", "right"):
+                self.visual_turn = "A" if orange.melee_side == "right" else "D"
             self.visual_until = now + 2.5
             self.visual_steps += 1
             self.cache_best_distance = float("inf")
@@ -373,12 +401,12 @@ class Movement:
                 return self._pulse(keyboard, ("S", self.visual_turn), .32, "obstacle_clearance")
             if self.visual_steps == 3 and not rear_blocked and not avoidance:
                 return self._pulse(keyboard, ("S", self.visual_turn), .32, "obstacle_clearance")
-            if self.visual_steps >= 4:
+            if self.visual_steps >= 4 and not wall_turn:
                 # A repeating view can also be a false detection. Never
                 # turn indefinitely on a static screen.
                 self.visual_turn = None
             else:
-                return self._pulse(keyboard, self.visual_turn, .36, "obstacle_preview")
+                return self._pulse(keyboard, self.visual_turn, .25 if wall_turn else .36, "obstacle_preview")
         elif not building.obstacle_turn:
             if self.visual_turn and now <= self.visual_until:
                 # Move past the post on the clear side before a cache or
@@ -394,6 +422,8 @@ class Movement:
             safer = orange.safer_turn()
             self.orange_direction = ("A" if safer == "D" else "D") if (
                 self.orange_blocked_retries % 2 == 0) else safer
+            if wall_turn:
+                self.orange_direction = wall_turn
             self.orange_phase = "blocked_turn"
             self.orange_phase_at = now
             self.orange_clear_frames = 0
@@ -574,6 +604,8 @@ class Movement:
                 self.obstacle_pending = True
                 self.obstacle_forced_turn = blocked_turn
         if self.obstacle_pending and self.obstacle_phase in (0, 3, 5):
+            if wall_turn and not self.obstacle_forced_turn:
+                self.obstacle_forced_turn = wall_turn
             blocked_again = (self.obstacle_phase in (3, 5)
                              or now - self.obstacle_last_at < 12)
             self.obstacle_pending = False

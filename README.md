@@ -122,6 +122,8 @@ Bij lage gezondheid kan de bot met ZoneGuide tot drie keer snel achter elkaar ui
 
 Bij een groepsmelding zoals `Swarm surrounds you!` of een plotselinge nadering van een baas kan de bot ook met volle gezondheid snel na elkaar uitwijken. Hij leest eerst de twee meldingsregels in het midden van het scherm en vergelijkt de vrije ruimte links, voor en rechts. Een fel spreukeffect alleen is onvoldoende om een groepsaanval te melden. Hij houdt hetzelfde gevechtsdoel vast en probeert schuin langs de groep te lopen. De log vermeldt `swarm` bij een groepsaanval en `rush` bij een vermoeden van een snelle aanval van een baas.
 
+Bij een groepsaanval blijft vluchten minstens zes seconden belangrijker dan een kist of een terugkeer naar de totems. De bot zoekt ook een doorgang tussen vijanden en een pilaar of muur. Staan er aan beide kanten vijanden, dan geeft hij de voorkeur aan een vrij pad door het midden. Met ZoneGuide onthoudt hij kort de richting op de kaart om rondjes te voorkomen. Hij controleert die richting bij elk beeld opnieuw. In `events.jsonl` toont `wall_side` aan welke kant de bot een obstakel zag. Vergelijk `obstacle_turn` en de volgende posities om te controleren of de draai hielp.
+
 De herkenning is afgestemd op het zichtbare spelvenster in Arathi Basin. Een andere schermindeling, gevechtseffecten, andere gevels of een uitgang zonder zichtbaar gras kunnen de herkenning verstoren. Met `.venv\Scripts\python.exe -m unittest discover -s tests` kun je de tests uitvoeren zonder het spel te bedienen.
 
 ### Teststatus

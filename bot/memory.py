@@ -37,6 +37,8 @@ _DEFAULT_USER_GOALS = {
                           "Ga bij gevaar direct weg en keer terug zodra de route veilig is."),
     "group_attacks": ("Vlucht direct bij een groepsaanval, ook zonder geselecteerde elite of baas. "
                       "Onderbreek het zoeken naar kisten en behoud het gevechtsdoel."),
+    "escape_routes": ("Kies in alle zones een vrije doorgang langs groepen en obstakels. "
+                      "Blijf bewegen, controleer beide flanken en voorkom rondjes bij muren en bomen."),
     "health_loss": "Neem bij snel gezondheidsverlies eerder afstand, ook bij gewone vijanden.",
     "spell_priority": ("Geef Healing Wave en een kortere cooldown voor genezing extra voorrang. "
                        "Kies ook kortere cooldowns voor Magma Totem en Searing Totem."),

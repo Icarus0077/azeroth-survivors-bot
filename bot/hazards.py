@@ -76,13 +76,16 @@ class EscapeWindow:
     runner_visible: bool = False
     direct_until: float = float("-inf")
     swarm_until: float = float("-inf")
+    previous_health: float | None = None
 
     def damage(self, now: float, health: float | None, hit: bool) -> None:
+        falling = health is not None and self.previous_health is not None and health < self.previous_health - .01
+        self.previous_health = health
         if health is not None and (hit or health < RETREAT_BELOW):
             duration = 6 if health <= .55 else 4 if hit else 2.5
             self.until = max(self.until, now + duration)
             self.direct_until = max(self.direct_until, now + duration)
-        if health is not None and now < self.swarm_until and (hit or health < RESUME_AT):
+        if health is not None and now < self.swarm_until and (hit or falling):
             # A pack remains dangerous after its banner disappears. Keep
             # choosing a breakout path while it is still landing hits.
             self.swarm_until = max(self.swarm_until, now + 5)
@@ -105,7 +108,7 @@ class EscapeWindow:
         self.runner_visible = reason == "runner"
 
     def active(self, now: float) -> bool:
-        return now < self.until
+        return now < max(self.until, self.swarm_until)
 
     def surrounded(self, now: float) -> bool:
         return now < self.swarm_until
@@ -128,6 +131,14 @@ class OrangeHazard:
     melee_side: str | None = None
     lanes: tuple[float, float, float] = (0., 0., 0.)
 
+    @property
+    def flanked(self) -> bool:
+        return self.melee_side in ("both", "surrounded")
+
+    @property
+    def melee_ahead(self) -> bool:
+        return self.melee_side in ("centre", "surrounded")
+
     def safer_turn(self) -> str:
         left_exposure = self.left + self.near_left * 1.5
         right_exposure = self.right + self.near_right * 1.5
@@ -144,6 +155,7 @@ def _close_enemy_side(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> s
     ink[:188, 700:] = 0
     rows = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, 14), np.uint8))
     best, side = 0, None
+    sides = set()
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(rows)[2][1:]:
         if not (20 <= h <= 62 and w >= max(96, 3 * h)):
             continue
@@ -153,10 +165,15 @@ def _close_enemy_side(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> s
             continue
         if np.count_nonzero(cv2.connectedComponentsWithStats(letters)[2][1:, 3] >= h * .3) < 3:
             continue
+        centre = x + w / 2
+        location = "left" if centre < 380 else "right" if centre > 484 else "centre"
+        sides.add(location)
         if w * h > best:
-            best = w * h
-            centre = x + w / 2
-            side = "left" if centre < 380 else "right" if centre > 484 else "centre"
+            best, side = w * h, location
+    # A large label on one flank should not hide enemies on the other.
+    # If the middle is occupied too, don't advertise it as an opening.
+    if "left" in sides and "right" in sides:
+        return "surrounded" if "centre" in sides else "both"
     return side
 
 

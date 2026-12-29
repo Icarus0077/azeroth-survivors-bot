@@ -5,6 +5,7 @@ import math
 import unittest
 from unittest.mock import Mock, patch
 
+from bot.buildings import BuildingEstimate
 from bot.hazards import EscapeWindow, OrangeHazard
 from bot.keyboard import VK
 from bot.minimap import CacheBudget
@@ -19,6 +20,63 @@ BASE = Reading(None, None, 0, 0, 0, None, None, (0, 0), 0,
 
 
 class AdaptiveRoutes(unittest.TestCase):
+    def test_pass_between_pack_and_pillar_then_override_stale_turn_when_front_closes(self):
+        dry = WaterEstimate(False, 0, 0, 0, 0)
+        for zone in ZONES[1:]:
+            for sign, wall, mob in ((1, "right", "left"), (-1, "left", "right")):
+                with self.subTest(zone=zone, wall=wall):
+                    guide = Guide()
+                    player = guide.observe(replace(BASE, zone=zone, kind="boss", serial=6,
+                                                   target=(-10, 4*sign), tick=1), 0)
+                    hazard = OrangeHazard(melee_side=mob)
+                    route = guide.course(player, EAST, 0, escape=True, swarm=True,
+                                         hazard=hazard, wall_side=wall)
+                    self.assertAlmostEqual(route.forward, 1)
+                    self.assertAlmostEqual(route.right, 0)
+                    move, keys = Movement(1), Mock()
+                    move.visual_turn = "D" if sign > 0 else "A"
+                    move.visual_until, move.visual_steps = float("inf"), 1
+                    pillar = BuildingEstimate(obstacle_turn=move.visual_turn, wall_side=wall)
+                    with patch.object(move, "_wait", return_value=None):
+                        action = move.step(keys, False, dry, None, pillar, orange=hazard,
+                                           guided=True, escape=True, course=route, rear_blocked=True,
+                                           heading=EAST, health=.4)
+                    self.assertEqual(action, "obstacle_preview")
+                    keys.hold.assert_called_once_with(VK["A" if sign > 0 else "D"])
+                    self.assertEqual(guide.last.serial, 6)
+
+    def test_swarm_exit_stays_straight_until_a_new_hazard_blocks_it(self):
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                guide = Guide()
+                player = guide.observe(replace(BASE, zone=zone, tick=1), 0)
+                first = guide.course(player, EAST, 0, escape=True, swarm=True)
+                heading = (first.forward, first.right)
+                player = guide.observe(replace(player, tick=6), .5)
+                straight = guide.course(player, heading, .5, escape=True, swarm=True)
+                self.assertAlmostEqual(straight.forward, 1)
+                self.assertAlmostEqual(straight.right, 0)
+                guide.terrain.remember(heading, "A", .6, boundary=True)
+                other = guide.course(player, heading, .7, escape=True, swarm=True)
+                self.assertLess(other.forward, .9)
+                guide.observe(None, .8)
+                self.assertIsNone(guide._exit_direction)
+
+    def test_two_flanks_only_use_the_middle_if_clear(self):
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                guide = Guide()
+                player = guide.observe(replace(BASE, zone=zone, tick=1), 0)
+                hazard = OrangeHazard(melee_side="both")
+                route = guide.course(player, EAST, 0, escape=True, swarm=True, hazard=hazard)
+                self.assertAlmostEqual(route.forward, 1)
+                crowded = replace(hazard, melee_side="surrounded")
+                exit_path = guide.course(player, EAST, .2, escape=True, swarm=True, hazard=crowded)
+                self.assertLess(exit_path.forward, .9)
+                attack = replace(hazard, risk=True, ahead_red=.85, lanes=(.05, .95, .7))
+                dodge = guide.course(player, EAST, .3, escape=True, swarm=True, hazard=attack)
+                self.assertLess(dodge.right, -.5)
+
     def test_group_escape_uses_a_moving_diagonal_when_target_disappears(self):
         for zone in ZONES[1:]:
             with self.subTest(zone=zone):

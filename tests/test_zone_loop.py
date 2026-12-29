@@ -229,6 +229,47 @@ class SoloRunTests(unittest.TestCase):
                 self.assertTrue(any(e["kind"] == "steering" and e["serial"] == 9
                                     and e.get("swarm") and e["action"] == "attack_escape" for e in events))
 
+    def test_flanked_without_banner_then_pillar_interrupts_escape_before_next_full_read(self):
+        playing = Observation("playing", (), (), 1., "04:45", False, gold=200, cache_cost=20)
+        clear, outside = OrangeHazard(), BuildingEstimate()
+        flank = OrangeHazard(melee_side="both")
+        pillar = BuildingEstimate(wall_side="right", obstacle_turn="A")
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                foe = Reading(zone, "boss", 4, 0, 0, (-17, 0), (6, 0), (0, 0), 110,
+                              9, (0, 5), .7, 65535, None, 1)
+                frames = [replace(foe, tick=1+i*4, position=(x, 0))
+                          for i, x in enumerate((0, 3, 6, 6, 9))] + [None]
+                obs = [playing, playing, replace(playing, state="victory", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs, [1., 1., 1., 1., None],
+                                          hazards=[clear, flank, clear, clear, clear, clear],
+                                          buildings=[outside, outside, pillar, outside, outside, outside])
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                moves = [e for e in events if e.get("swarm") and e.get("fast")]
+                self.assertEqual([e["action"] for e in moves],
+                                 ["attack_escape", "obstacle_preview", "attack_escape"])
+                self.assertEqual(moves[0]["turn"], 0)
+                self.assertEqual((moves[1]["wall_side"], moves[1]["obstacle_turn"]), ("right", "A"))
+                self.assertFalse(any(e["kind"] == "cache_seek" for e in events))
+
+    def test_repeated_trunk_turns_at_same_spot_never_record_a_phantom_boundary(self):
+        playing = Observation("playing", (), (), 1., "05:12", False)
+        tree = BuildingEstimate(obstacle_turn="A", wall_side="right")
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                base = Reading(zone, None, 0, 0, 0, None, None, (5.5, -33.5), 110,
+                               9, (0, 5), .7, 65535, None, 7)
+                frames = [replace(base, tick=7+i*10) for i in range(4)] + [None]
+                obs = [playing]*4 + [replace(playing, state="victory", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs, [1., 1., 1., None],
+                                          buildings=[tree]*4 + [BuildingEstimate()])
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                moves = [e["action"] for e in events if e["kind"] == "obstacle_recovery"]
+                self.assertEqual(moves, ["obstacle_preview", "obstacle_preview",
+                                         "obstacle_clearance", "obstacle_reorient"])
+                self.assertEqual([e.get("reason") for e in events if e["kind"] == "obstacle_stall"], ["turns"])
+                self.assertFalse(any(e["kind"] == "navigation_mark" for e in events))
+
     def test_one_cache_while_replacement_prompt_flickers_until_play_resumes(self):
         playing = Observation("playing", (), (), 1., "06:05", False, gold=640, cache_cost=86)
         treasure = replace(playing, state="treasure", timer=None, health=None,

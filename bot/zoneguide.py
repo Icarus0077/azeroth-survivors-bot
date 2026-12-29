@@ -171,6 +171,8 @@ class Guide:
     closing_m: float = 0.
     boss_rush: bool = False
     _continuous: bool = False
+    _exit_direction: Point | None = None
+    _exit_until: float = 0.
 
     @classmethod
     def from_memory(cls, data: dict) -> Guide:
@@ -217,11 +219,13 @@ class Guide:
         self.closing_m, self.boss_rush = 0., False
         continuous, self._continuous = self._continuous, False
         if sample is None:
+            self._exit_direction = None
             return None
         last_change = self.changed_at
         if self.last is None or sample.tick != self.last.tick:
             self.changed_at = now
         elif now - self.changed_at > 1.5:
+            self._exit_direction = None
             return None
         # A single bot process covers one run. The game's HUD can restart
         # its local counters and coordinate origin partway through that run.
@@ -234,6 +238,8 @@ class Guide:
         reset_casts = (self.last and sample.totems + self._totem_offset < self.last.totems
                        and (not sample.serial or sample.totems > 0))
         reset = reset_target or reset_position or reset_casts
+        if self.last and (reset or self.last.zone != sample.zone):
+            self._exit_direction = None
         if self.last and reset:
             # On the first packet of a restarted HUD the active group is
             # included again. Use it as the new baseline, not as fresh casts.
@@ -447,16 +453,19 @@ class Guide:
                retreating: bool = False, escape: bool = False, *,
                navigation: NavigationMemory | None = None,
                hazard: OrangeHazard = OrangeHazard(), regroup: bool = False,
-               swarm: bool = False) -> CacheBearing | None:
+               swarm: bool = False, wall_side: str | None = None) -> CacheBearing | None:
         """Choose a reachable arc without switching the locked enemy."""
         distance = math.hypot(*sample.target) if sample.target else 0
         enemy = unit(sample.target) if distance else None
         desired = self.combat_range(sample)
         projected = distance - (self.closing_m if sample is self.last else 0.)
         breakout = swarm or (sample is self.last and self.boss_rush)
+        if not breakout or now >= self._exit_until:
+            self._exit_direction = None
         urgent = (breakout or retreating or escape or hazard.risk or hazard.melee_side is not None
                   or (enemy is not None and projected < desired - 3))
-        regroup = (regroup and escape and not breakout and not retreating and not hazard.risk and not hazard.melee_side
+        regroup = (regroup and escape and not breakout and not retreating and not wall_side
+                   and not hazard.risk and not hazard.melee_side
                    and sample.last_totem is not None and math.hypot(*sample.last_totem) <= 2.5 * self.spacing
                    and not self.outward(sample, heading) and (not enemy or projected >= desired + 2))
         spacing = self._spacing_path(sample, heading, now) if not urgent or regroup else None
@@ -474,6 +483,8 @@ class Guide:
                 radial = max(-1., min(1., (projected - desired) / 5))
                 side = self.orbit * math.sqrt(1 - radial**2)
                 preferred = (radial*x - side*y, radial*y + side*x)
+        elif hazard.melee_side == "both":
+            preferred = heading
         elif hazard.risk or hazard.melee_side:
             # With no unit bearing, immediately arc to the clearer flank.
             side = 1 if hazard.safer_turn() == "D" else -1
@@ -489,15 +500,31 @@ class Guide:
         else:
             return None
 
-        best, best_score = None, -math.inf
+        # A narrow opening between a wall and a pack can be straight ahead,
+        # between two of the arcs around the locked enemy.
+        wall = (1 if wall_side == "right" else -1) if wall_side and urgent else 0
         px, py = preferred
-        for cosine, sine in ARCS:
-            path = (px*cosine - py*sine, py*cosine + px*sine)
+        paths = [(px*c - py*s, py*c + px*s) for c, s in ARCS]
+        if wall:
+            paths.extend((heading[0]*c - heading[1]*s, heading[1]*c + heading[0]*s)
+                         for c, s in ARCS if c >= 0 and s*wall <= 0)
+        if self._exit_direction:
+            paths.append(self._exit_direction)
+        best, best_score = None, -math.inf
+        for path in paths:
             if enemy and urgent and dot(path, enemy) > 1e-6:
+                continue
+            view = relative(path, heading)
+            if wall and view.right * wall > 1e-6:
                 continue
             if self._blocked(path, now, navigation):
                 continue
-            score = cosine
+            score = dot(path, preferred)
+            if wall:
+                # Pass a flanking mob through the gap instead of turning
+                # into it. Otherwise peel away from the wall early.
+                pinched = hazard.melee_side == ("left" if wall > 0 else "right")
+                score += 2 * view.forward if pinched else .9 * abs(view.right)
             if regroup and spacing:
                 # Still escaping. Bend toward recent totems, never double
                 # back into a pack or close the gap to a locked opponent.
@@ -520,7 +547,6 @@ class Guide:
                 # Prefer continuing past it to turning back through the pack.
                 score += .4 * min(0., dot(path, heading))
             if hazard.risk:
-                view = relative(path, heading)
                 left = hazard.left + 1.5*hazard.near_left
                 right = hazard.right + 1.5*hazard.near_right
                 exposure = left if view.right < 0 else right
@@ -531,7 +557,6 @@ class Guide:
                 score -= 2 * (abs(view.right)*exposure + max(0., view.forward)*hazard.ahead_red)
                 score += .5 * abs(view.right) + .25 * view.forward
             if breakout:
-                view = relative(path, heading)
                 left, centre, right = hazard.lanes
                 flank = left if view.right < 0 else right
                 score -= 4 * (max(0., view.forward) * centre + abs(view.right) * flank)
@@ -542,7 +567,11 @@ class Guide:
                     # _steer must stop and rotate for a turn over 90 degrees.
                     # Prefer an open moving exit when the scores are close.
                     score -= .9
-                if enemy or hazard.risk:
+                if self._exit_direction and not (hazard.risk or hazard.melee_side or wall):
+                    # Preserve a short world-space line while the view is
+                    # clear. Fresh threats must outweigh the previous exit.
+                    score += 1.5 * dot(path, self._exit_direction)
+                elif enemy or hazard.risk:
                     score += 1.35 * abs(view.right) * max(0., view.forward)
                 elif not hazard.melee_side:
                     # The target can vanish behind a dense pack while its
@@ -554,8 +583,10 @@ class Guide:
             if hazard.melee_side:
                 # The locked boss can be behind us while a different enemy
                 # closes in from a flank. Never turn through a known boundary.
-                view = relative(path, heading)
-                if hazard.melee_side == "centre":
+                if hazard.melee_side == "both":
+                    if hazard.ahead_red < .10 and hazard.lanes[1] < .20:
+                        score -= 2 * abs(view.right)
+                elif hazard.melee_ahead:
                     score -= 2 * max(0., view.forward)
                 else:
                     toward = view.right if hazard.melee_side == "right" else -view.right
@@ -563,7 +594,12 @@ class Guide:
             if score > best_score:
                 best, best_score = path, score
         if best is None:
+            self._exit_direction = None
             return None
+        if breakout and sample is self.last and (not self._exit_direction or
+                                                 dot(best, self._exit_direction) < .7):
+            self._exit_direction = best
+            self._exit_until = now + 1.8
         if enemy and not urgent:
             tangent = -enemy[1]*best[0] + enemy[0]*best[1]
             if abs(tangent) > .2:

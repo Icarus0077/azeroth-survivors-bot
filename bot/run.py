@@ -187,7 +187,9 @@ def main() -> None:
                 building = detect_building(image, in_river=water.surrounded or escaping)
                 blocked_step = progress.update(sample.position if sample else None,
                                                sample.tick if sample else None,
-                                               movement.walked_forward and last_state == "playing")
+                                               movement.walked_forward and last_state == "playing",
+                                               preview=last_movement_result in ("obstacle_preview",
+                                                                                "obstacle_clearance"))
                 inland = None if building.inside else bank_turn(image)
                 # Keep the last few seconds of a dangerous fight locally. PNG
                 # encoding must not hold up the escape itself.
@@ -209,8 +211,12 @@ def main() -> None:
                 fast_alert = banner in ("attack", "swarm", "last_stand")
                 if fast_alert:
                     flight.warning(captured_at, banner)
+                if contact and orange.flanked:
+                    flight.warning(captured_at, "swarm")
                 swarm = flight.surrounded(captured_at)
-                danger = orange.risk or hit or contact or incoming or fast_alert
+                at_wall = bool(building.wall_side or building.obstacle_turn)
+                danger = (orange.risk or hit or contact or incoming or fast_alert
+                          or (at_wall and flight.active(captured_at)))
                 terrain_risk = (water.risk or water.surrounded or building.inside or building.turn_away
                                 or building.obstacle_turn or outward or blocked_step is not None
                                 or (sample and heading and guide.guard(sample, heading, navigation, captured_at)))
@@ -230,8 +236,9 @@ def main() -> None:
                                 and sample and heading and fast_health is not None
                                 and not escaping and movement.shore_direction is None
                                 and not movement.boundary_pending and not movement.boundary_phase
-                                and orange.melee_side != "centre" and orange.ahead_red < .10)
+                                and not orange.melee_ahead and orange.ahead_red < .10)
                     onward = (guide.course(sample, heading, captured_at, escape=True, swarm=swarm,
+                                           wall_side=building.wall_side,
                                            navigation=navigation, hazard=orange) if maintain else None)
                     if not onward or onward.forward < .9:
                         keyboard.release(VK["W"])
@@ -242,7 +249,7 @@ def main() -> None:
                 urgent = (sample and previous and sample.tick != previous.tick and heading
                           and fast_health is not None and (fast_health < RETREAT_BELOW or swarm or guide.boss_rush)
                           and not movement.boundary_pending and not movement.boundary_phase)
-                after_turn = last_movement_result in ("obstacle_preview", "obstacle_clearance")
+                after_turn = last_movement_result in ("obstacle_preview", "obstacle_clearance", "obstacle_reorient")
                 quick = ((fast_dodges == 0 and danger)
                          or (fast_dodges < 3 and urgent and (danger or after_turn)))
                 if (quick and last_state == "playing" and not chat_cancelled
@@ -254,6 +261,7 @@ def main() -> None:
                     quick_now = time.monotonic()
                     guard = guide.guard(sample, heading, navigation, quick_now)
                     dodge = (guide.course(sample, heading, quick_now, escape=True, swarm=swarm,
+                                          wall_side=building.wall_side,
                                           navigation=navigation, hazard=orange)
                              if sample and heading else None)
                     if fast_alert:
@@ -274,6 +282,7 @@ def main() -> None:
                         "orange_avoidance" if orange.risk else "critical_retreat",
                         action=quick_result, fast=True, step=fast_dodges, health=last_health,
                         swarm=swarm, turn=round(dodge.right, 2) if dodge else None,
+                        wall_side=building.wall_side, obstacle_turn=movement.visual_turn,
                         position=sample.position if sample else None,
                         distance_m=round(math.hypot(*sample.target), 2) if sample and sample.target else None,
                         timer=None if not last_game_seconds else
@@ -499,6 +508,8 @@ def main() -> None:
                 reason = escape_reason(observation.lines) or banner
                 flight.damage(now, observation.health, hit)
                 flight.warning(now, reason)
+                if orange.flanked:
+                    flight.warning(now, "swarm")
                 swarm = flight.surrounded(now)
                 if reason:
                     log("escape_warning", timer=observation.timer, zone=boss_route.zone,
@@ -581,7 +592,17 @@ def main() -> None:
                 obstacle_stall = obstacle_tracker.update(
                     displacement, movement.walked_forward, safe_ground=safe_ground,
                     recovering=movement.obstacle_phase in (3, 5))
-                if safe_ground and blocked_step is not None:
+                preview_stall = safe_ground and blocked_step is not None and not movement.walked_forward
+                if preview_stall:
+                    # Several pivots at one spot reveal a stuck turn, but
+                    # never prove a collision on the new camera heading.
+                    progress.reset()
+                    image.save(run_dir / f"obstacle-{int(now-start):04d}.png")
+                    log("obstacle_stall", timer=observation.timer, zone=boss_route.zone,
+                        displacement=round(blocked_step, 1), position=sample.position,
+                        heading=heading, previous_action=last_movement_result, reason="turns",
+                        wall_side=building.wall_side)
+                elif safe_ground and blocked_step is not None:
                     obstacle_stall = True
                     displacement = blocked_step
                 water_stall = water_stall_tracker.update(
@@ -620,6 +641,7 @@ def main() -> None:
                         movement.retreating and (last_health is None or last_health < RESUME_AT))
                     course = guide.course(sample, heading, now, retreat, escape=escape,
                                           navigation=navigation, hazard=orange, swarm=swarm,
+                                          wall_side=building.wall_side,
                                           regroup=not incoming and flight.can_regroup(now, observation.health))
                 lair = None
                 if not guide.last and not focus_enemy and not boss_due and not movement.retreating:
@@ -641,6 +663,7 @@ def main() -> None:
                                                 orange=orange,
                                                 health=last_health,
                                                 obstacle_stall=obstacle_stall,
+                                                preview_stall=preview_stall,
                                                 repeated_stall=repeated_stall,
                                                 near_totems=near_totems,
                                                 water_stall=water_stall,
@@ -678,6 +701,8 @@ def main() -> None:
                 if movement_result.startswith("obstacle_"):
                     log("obstacle_recovery", action=movement_result, timer=observation.timer,
                         zone=boss_route.zone, attempt=movement.obstacle_attempts,
+                        wall_side=building.wall_side, obstacle_turn=movement.visual_turn,
+                        swarm=swarm, position=sample.position if sample else None,
                         remembered=bool(blocked_turn and not obstacle_stall))
                 if movement_result == "bank_retrace":
                     log("bank_retrace", timer=observation.timer, zone=boss_route.zone,
@@ -692,7 +717,7 @@ def main() -> None:
                 if sample and movement_result in ("foe_range", "critical_retreat_range", "totem_spacing", "totem_orbit",
                                                   "roam_inward", "attack_escape", "orange_route"):
                     log("steering", action=movement_result, target=sample.kind, serial=sample.serial,
-                        swarm=swarm, turn=round(course.right, 2) if course else None,
+                        swarm=swarm, wall_side=building.wall_side, turn=round(course.right, 2) if course else None,
                         distance_m=round(math.hypot(*sample.target), 2) if sample.target else None,
                         position=sample.position, outward=outward,
                         last_totem_m=round(math.hypot(*sample.last_totem), 2) if sample.last_totem else None,

@@ -15,6 +15,7 @@ class BuildingEstimate:
     exit_x: float | None = None
     turn_away: str | None = None
     obstacle_turn: str | None = None
+    wall_side: str | None = None
 
 
 # Use the same HUD proportions as the minimap reader, at half resolution.
@@ -67,6 +68,15 @@ def _low_barrier(gray: np.ndarray) -> str | None:
         below = smooth[ys+12, xs].astype(float)
         if ((above-below > 12).mean() >= .75 and above.mean() < 160
                 and below.max() <= 100 and np.abs(below-smooth[ys+30, xs]).mean() <= 12):
+            # Two centre-screen announcements can blur into one long
+            # horizontal ledge. Reject only the line made up of small
+            # bright glyphs, leaving other barriers in the frame intact.
+            if abs(y2-y) <= 8:
+                strip = gray[min(y, y2)-18:max(y, y2)+6, x:x2]
+                parts = cv2.connectedComponentsWithStats((strip > 150).astype(np.uint8))[2][1:]
+                letters = (parts[:, 2] <= 18) & (parts[:, 3] >= 4) & (parts[:, 3] <= 18)
+                if np.count_nonzero(letters) >= (x2-x) / 10:
+                    continue
             return "A" if x+x2 > gray.shape[1] else "D"
     return None
 
@@ -152,6 +162,40 @@ def _solid_turn(frame: np.ndarray) -> str | None:
     return "A" if left < right else "D"
 
 
+def _wall_profile(frame: np.ndarray) -> tuple[str | None, bool]:
+    """Find a tall surface on a flank and check whether it reaches the lane."""
+    # Compare corresponding 16px tiles above and beside the player. A wall
+    # has stretched texture through much of the same column. Grass has fine
+    # detail, while a flash or a flat UI panel has too little usable texture.
+    gray = cv2.cvtColor(frame[192:432, 96:768], cv2.COLOR_RGB2GRAY).astype(np.float32)
+    tiles = gray.reshape(15, 16, 42, 16)
+    light = tiles.mean(axis=(1, 3))
+    across = np.abs(np.diff(tiles, axis=3)).mean(axis=(1, 3))
+    down = np.abs(np.diff(tiles, axis=1)).mean(axis=(1, 3))
+    surface = ((light > 20) & (light < 210) & (across + down > .22)
+               & (down < 1.25) & (across < 2.8))
+    columns = surface.sum(axis=0) >= 9
+    left = np.count_nonzero(columns[:15])
+    right = np.count_nonzero(columns[-15:])
+    if max(left, right) < 8 or abs(left - right) < 6:
+        return None, False
+    # A pillar can fill the lane above the player's shoulders even if
+    # the avatar obscures the lower rows. Check the nearer half of the lane.
+    lane = slice(15, 21) if left > right else slice(21, 27)
+    blocked = np.count_nonzero(columns[lane]) >= 3 or surface[:11, lane].mean() > .5
+    return ("left" if left > right else "right"), bool(blocked)
+
+
+def _outside(frame: np.ndarray, in_river: bool) -> BuildingEstimate:
+    if in_river:
+        return BuildingEstimate()
+    side, blocked = _wall_profile(frame)
+    turn = None if blocked else _solid_turn(frame)
+    if side and (blocked or turn):
+        turn = "A" if side == "right" else "D"
+    return BuildingEstimate(obstacle_turn=turn, wall_side=side)
+
+
 def detect_building(image: Image.Image, *, in_river: bool = False) -> BuildingEstimate:
     frame = cv2.resize(np.asarray(image), (864, 686), interpolation=cv2.INTER_AREA)
     if _indoors(frame):
@@ -163,16 +207,16 @@ def detect_building(image: Image.Image, *, in_river: bool = False) -> BuildingEs
     hsv = cv2.cvtColor(view, cv2.COLOR_RGB2HSV)
     wall = cv2.inRange(hsv, (0, 0, 23), (179, 42, 155))
     if np.mean(wall[:230, 110:382]) < .4 * 255:
-        return BuildingEstimate(obstacle_turn=None if in_river else _solid_turn(frame))
+        return _outside(frame, in_river)
     lines = cv2.createLineSegmentDetector().detect(cv2.cvtColor(view, cv2.COLOR_RGB2GRAY))[0]
     if lines is None:
-        return BuildingEstimate(obstacle_turn=None if in_river else _solid_turn(frame))
+        return _outside(frame, in_river)
     x1, y1, x2, y2 = lines.reshape(-1, 4).T
     dx, dy = np.abs(x2 - x1), np.abs(y2 - y1)
     posts = (dy >= 47) & (dx < .31 * dy)
     beams = (dx >= 60) & (dy < .55 * dx)
     if not np.any(posts) or (np.count_nonzero(beams) < 2 and np.count_nonzero(posts) < 3):
-        return BuildingEstimate(obstacle_turn=None if in_river else _solid_turn(frame))
+        return _outside(frame, in_river)
     # Rock faces beside the river form vertical edges too. During a river
     # escape require a post and two fairly level beams before turning away.
     if in_river and (not np.any(posts & (dx < .15 * dy))

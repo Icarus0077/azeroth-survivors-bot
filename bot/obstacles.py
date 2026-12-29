@@ -151,15 +151,17 @@ class ForwardProgress:
     tick: int | None = None
     recent: list[tuple[float, float]] = field(default_factory=list)
     turns: int = 0
+    previews: list[bool] = field(default_factory=list)
 
     def reset(self) -> None:
         self.last = None
         self.tick = None
         self.turns = 0
         self.recent.clear()
+        self.previews.clear()
 
     def update(self, position: tuple[float, float] | None, tick: int | None,
-               forward: bool) -> float | None:
+               forward: bool, *, preview: bool = False) -> float | None:
         """Return the size of a blocked step or confined back-and-forth."""
         if position is None or tick is None:
             self.reset()
@@ -176,14 +178,24 @@ class ForwardProgress:
             return None
         if elapsed > 24:
             self.recent.clear()
+            self.previews.clear()
             return None
         step = math.dist(position, previous)
+        if forward or step >= .8:
+            self.previews.clear()
         if not forward:
-            # A brief turn between two dodge attempts is not evidence that
-            # the obstruction has gone. Never count the turn as a collision.
+            # A brief turn between two dodge attempts is normal. Repeated
+            # obstacle turns on the spot, even with one intervening pivot,
+            # can pin the player without ever pressing the forward key.
             self.turns += 1
             if self.turns > 2 or step >= 3:
                 self.recent.clear()
+            if step < .8:
+                self.previews.append(preview)
+                self.previews = self.previews[-4:]
+                if preview and sum(self.previews) >= 3:
+                    self.previews.clear()
+                    return step
             return None
         self.turns = 0
         if step >= 3:

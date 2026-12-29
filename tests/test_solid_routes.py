@@ -100,6 +100,36 @@ class SolidRoutes(unittest.TestCase):
             draw.line((298, y, 560, y+5), fill=(255, 195, 40), width=7)
         self.assertIsNone(detect_building(image).obstacle_turn)
 
+    def test_two_rows_of_warning_text_do_not_form_a_fence_or_hide_a_real_log(self):
+        image = Image.new("RGB", (864, 686), (52, 68, 31))
+        draw = ImageDraw.Draw(image)
+        # Thin strokes merge into a dark horizontal edge after smoothing.
+        for y in (227, 242):
+            for x in range(285, 580, 7):
+                draw.rectangle((x, y, x+1, y+11), fill=(239, 202, 160))
+        self.assertIsNone(detect_building(image).obstacle_turn)
+        draw.rectangle((395, 285, 685, 334), fill=(26, 34, 20))
+        self.assertEqual(detect_building(image).obstacle_turn, "A")
+
+    def test_wall_beside_open_lane_is_detected_before_a_head_on_collision(self):
+        rng = np.random.default_rng(42)
+        ground = rng.integers(50, 90, size=(686, 864, 3), dtype=np.uint8)
+        y, x = np.indices((686, 320))
+        wall = (90 + 15*np.sin(.07*x) + 6*np.cos(.05*y)).astype(np.uint8)
+        ground[:, 544:] = wall[:, :, None]
+        image = Image.fromarray(ground)
+        for side, scene in (("right", image), ("left", image.transpose(Image.Transpose.FLIP_LEFT_RIGHT))):
+            with self.subTest(side=side):
+                self.assertEqual(detect_building(scene).wall_side, side)
+                self.assertIsNone(detect_building(scene).obstacle_turn)
+                self.assertIsNone(detect_building(scene, in_river=True).wall_side)
+        ground[:, 544:] = 255
+        self.assertIsNone(detect_building(Image.fromarray(ground)).wall_side)
+        ground[:, 470:790] = wall[:, :, None]
+        near = Image.fromarray(ground)
+        self.assertEqual(detect_building(near).obstacle_turn, "A")
+        self.assertEqual(detect_building(near.transpose(Image.Transpose.FLIP_LEFT_RIGHT)).obstacle_turn, "D")
+
     def test_upright_texture_of_bank_vs_flat_ground(self):
         y, x = np.indices((210, 544))
         rng = np.random.default_rng(42)
@@ -147,6 +177,39 @@ class SolidRoutes(unittest.TestCase):
                                  (16, 0, True), (21, 0, False)]:
             self.assertIsNone(tracker.update((x, 0), tick, walking))
         self.assertEqual(tracker.update((1, 0), 26, True), 1)
+
+    def test_stationary_turns_at_trunk_are_distinct_from_normal_camera_turns(self):
+        tracker = ForwardProgress()
+        pos = (5.5, -33.5)
+        tracker.update(pos, 238, False)
+        for tick, preview in ((243, True), (248, True), (248, True), (2, False)):
+            self.assertIsNone(tracker.update(pos, tick, False, preview=preview))
+        self.assertEqual(tracker.update(pos, 9, False, preview=True), 0)
+        for tick in range(14, 54, 5):
+            self.assertIsNone(tracker.update(pos, tick, False))
+        for tick, x in ((60, 5.5), (65, 5.5), (70, 8), (75, 8), (80, 8),
+                        (114, 8), (120, 8)):
+            self.assertIsNone(tracker.update((x, -33.5), tick, False, preview=True))
+
+    def test_turn_in_place_away_from_visible_trunk_before_rechecking_boundary(self):
+        for side, turn in (("right", "A"), ("left", "D")):
+            with self.subTest(side=side):
+                move, keys = Movement(1), Mock()
+                old = "D" if turn == "A" else "A"
+                move.visual_turn, move.visual_steps = old, 3
+                edge = Avoidance((0, 1 if old == "D" else -1), True, old)
+                tree = BuildingEstimate(obstacle_turn=old, wall_side=side)
+                with patch.object(move, "_wait", return_value=None):
+                    result = move.step(keys, False, DRY, CHEST, tree, heading=(1, 0), avoidance=edge,
+                                       preview_stall=True, rear_blocked=True, guided=True)
+                    self.assertEqual(result, "obstacle_reorient")
+                    keys.hold.assert_called_once_with(VK[turn])
+                    self.assertEqual(move.visual_steps, 0)
+                    keys.reset_mock()
+                    result = move.step(keys, False, DRY, CHEST, heading=(1, 0),
+                                       avoidance=edge, rear_blocked=True, guided=True)
+                    self.assertEqual(result, "memory_avoid_turn")
+                    keys.hold.assert_called_once_with(VK[old])
 
     def test_warning_during_fight_never_holds_forward_against_wall(self):
         move, keys = Movement(1), Mock()

@@ -58,6 +58,30 @@ class EarlyEscapeTests(unittest.TestCase):
         self.assertIsNone(escape_reason((TextLine("Longtooth Runner", .275, .11, .45),)))
         self.assertIsNone(escape_reason((TextLine("Not a Runner", .275, .11, 1.),)))
 
+    def test_group_exit_stays_active_for_the_whole_warning_but_expires_after_recovery(self):
+        flight = EscapeWindow()
+        flight.warning(0, "swarm")
+        for t in (1, 3, 5):
+            flight.damage(t, .93, False)
+            self.assertTrue(flight.active(t))
+            self.assertFalse(flight.can_regroup(t, 1.))
+        self.assertFalse(flight.surrounded(6))
+        self.assertFalse(flight.active(6))
+
+    def test_two_large_enemy_labels_leave_only_the_centre_open(self):
+        image = Image.new("RGB", (864, 686), (80, 95, 35))
+        draw = ImageDraw.Draw(image)
+        for x, y, width in ((100, 311, 145), (620, 340, 125), (368, 262, 120)):
+            for offset in range(0, width, 12):
+                draw.rectangle((x+offset, y, x+offset+3, y+23), fill=(230, 5, 5))
+            if x == 620:
+                sides = detect_orange_hazard(image)
+                self.assertTrue(sides.flanked)
+                self.assertFalse(sides.melee_ahead)
+        crowded = detect_orange_hazard(image)
+        self.assertTrue(crowded.flanked)
+        self.assertTrue(crowded.melee_ahead)
+
     def test_hold_escape_across_heal_and_release_after_danger(self):
         flight = EscapeWindow()
         flight.damage(0, .45, True)
