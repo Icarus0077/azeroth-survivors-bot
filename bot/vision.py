@@ -143,6 +143,32 @@ class Vision:
         self.ocr = RapidOCR()
         self.ocr_scale = 0.75
 
+    def alert_lines(self, image: Image.Image) -> tuple[TextLine, ...]:
+        """Read just the two live banner rows before the slower full screen."""
+        w, h = image.size
+        lines = []
+        for y in (.347, .370):
+            crop = image.crop((round(.34*w), round((y-.014)*h),
+                               round(.66*w), round((y+.014)*h)))
+            rgb = np.asarray(crop.convert("RGB"))
+            r, g, b = rgb.astype(np.int16).transpose(2, 0, 1)
+            # Pale lettering, not the similarly coloured chat history or
+            # yellow damage numbers. Avoid invoking recognition on empty rows.
+            ink = ((r >= 190) & (g >= 150) & (b >= 115)
+                   & (r > g+8) & (r < g+46) & (g > b+10) & (g < b+54))
+            if ink.mean() < .006:
+                continue
+            # RapidOCR keeps these switches across calls. Restore them for
+            # menus, health checks and card recognition even after an error.
+            det, cls = self.ocr.use_det, self.ocr.use_cls
+            try:
+                row = self.ocr(rgb, use_det=False, use_cls=False)
+            finally:
+                self.ocr.use_det, self.ocr.use_cls = det, cls
+            if row.txts and row.scores[0] >= .80:
+                lines.append(TextLine(str(row.txts[0]), .5, y, float(row.scores[0])))
+        return tuple(lines)
+
     def observe(self, image: Image.Image) -> Observation:
         ocr_image = image.resize((round(image.width * self.ocr_scale),
                                   round(image.height * self.ocr_scale)), Image.Resampling.BILINEAR)

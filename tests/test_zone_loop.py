@@ -192,6 +192,25 @@ class SoloRunTests(unittest.TestCase):
                 self.assertNotIn("cache_seek", [e["kind"] for e in events])
                 self.assertNotIn(run.VK["ENTER"], taps)
 
+    def test_banner_before_ocr_interrupts_loot_at_full_health_and_keeps_boss_lock(self):
+        playing = Observation("playing", (), (), 1., "07:20", False, gold=200, cache_cost=20)
+        swarm = (TextLine("Swarm surrounds you!", .5, .347, .99),)
+        base = Reading(None, None, 0, 0, 0, None, (8, 0), (0, 0), 110,
+                       9, (0, 5), .7, 65535, None, 231)
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                foe = replace(base, kind="boss", serial=9, target=(-18, 0))
+                frames = [replace(s, zone=zone, tick=231+i*4, position=(i*3, 0))
+                          for i, s in enumerate((base, base, foe, foe, foe))] + [None]
+                obs = [replace(playing, gold=0), playing, replace(playing, state="victory", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs, [1., 1., 1., 1., None],
+                                          banners=[swarm, swarm, swarm])
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                self.assertEqual([e["step"] for e in events if e.get("swarm") and e.get("fast")], [1, 2, 3])
+                self.assertNotIn("cache_seek", [e["kind"] for e in events])
+                self.assertTrue(any(e["kind"] == "steering" and e["serial"] == 9
+                                    and e.get("swarm") and e["action"] == "attack_escape" for e in events))
+
     def test_one_cache_while_replacement_prompt_flickers_until_play_resumes(self):
         playing = Observation("playing", (), (), 1., "06:05", False, gold=640, cache_cost=86)
         treasure = replace(playing, state="treasure", timer=None, health=None,
@@ -251,12 +270,14 @@ class SoloRunTests(unittest.TestCase):
                           and e["event"] == "engaged"], [1, 2, 3, 4, 5, 6])
 
     def run_frames(self, root, frames, observations, health=None, *, picture=None, hazards=None,
-                   buildings=None):
+                   buildings=None, banners=None):
         keyboard, vision, equipment = MagicMock(), Mock(), Mock()
         if picture is None:
             picture = Mock()
         keyboard.__enter__.return_value.stop_requested.return_value = False
         vision.observe.side_effect = observations
+        vision.alert_lines.return_value = ()
+        vision.alert_lines.side_effect = banners
         with ExitStack() as stack:
             stack.enter_context(redirect_stdout(io.StringIO()))
             stack.enter_context(patch.object(sys, "argv", ["bot.run", "--artifacts", str(root / "runs")]))

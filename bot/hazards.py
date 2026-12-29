@@ -50,8 +50,11 @@ def escape_reason(lines: tuple[TextLine, ...]) -> str | None:
     if "refuses to fall" in text:
         return "last_stand"
     if any(phrase in text for phrase in (
-        "tether drains", "break the tether", "get away", "move away", "run away", "move out of",
         "pack hunts you", "swarm surrounds you", "wall of foes closes in", "stampede charges through",
+    )):
+        return "swarm"
+    if any(phrase in text for phrase in (
+        "tether drains", "break the tether", "get away", "move away", "run away", "move out of",
     )):
         return "attack"
     if any(.18 < line.x < .36 and .075 < line.y < .14 and line.confidence >= .8
@@ -72,6 +75,7 @@ class EscapeWindow:
     until: float = float("-inf")
     runner_visible: bool = False
     direct_until: float = float("-inf")
+    swarm_until: float = float("-inf")
 
     def damage(self, now: float, health: float | None, hit: bool) -> None:
         if health is not None and (hit or health < RETREAT_BELOW):
@@ -86,6 +90,9 @@ class EscapeWindow:
     def warning(self, now: float, reason: str | None) -> None:
         # A distant auto-target can remain selected while the player is safe.
         # Repeated close labels and damage keep the escape active independently.
+        if reason == "swarm":
+            self.swarm_until = now + 4
+            self.direct_until = max(self.direct_until, self.swarm_until)
         if reason and not (reason == "runner" and self.runner_visible):
             duration = {"last_stand": 6, "runner": 3, "reinforcements": 3}.get(reason, 4)
             self.until = max(self.until, now + duration)
@@ -94,6 +101,9 @@ class EscapeWindow:
 
     def active(self, now: float) -> bool:
         return now < self.until
+
+    def surrounded(self, now: float) -> bool:
+        return now < self.swarm_until
 
     def can_regroup(self, now: float, health: float | None) -> bool:
         """A healed player may curve toward nearby casts after a warning fades."""
@@ -111,6 +121,7 @@ class OrangeHazard:
     ring: bool = False
     ahead_red: float = 0.0
     melee_side: str | None = None
+    lanes: tuple[float, float, float] = (0., 0., 0.)
 
     def safer_turn(self) -> str:
         left_exposure = self.left + self.near_left * 1.5
@@ -201,5 +212,11 @@ def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
             or (underfoot >= .12 and max(near_left, near_right) >= .26)
             or (left >= .25 and near_left >= .08)
             or (right >= .25 and near_right >= .08))
+    # Compare openings farther ahead than the ring at our feet. Bright spell
+    # effects can obscure mobs, but never start an escape on their own.
+    hot = ((red >= 175) & (green < red * 1.1) & (red > 1.45 * blue)
+           & (green > blue * 1.05)).astype(np.uint8)
+    hot = cv2.morphologyEx(hot, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    lanes = tuple(float(hot[240:380, x:y].mean()) for x, y in ((78, 282), (315, 549), (582, 786)))
     return OrangeHazard(risk, left, near_left, underfoot, right, near_right, ring, ahead_red,
-                        _close_enemy_side(red, green, blue))
+                        _close_enemy_side(red, green, blue), lanes)

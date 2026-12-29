@@ -12,10 +12,40 @@ from bot.keyboard import VK
 from bot.minimap import CacheBearing
 from bot.movement import Movement
 from bot.terrain import WaterEstimate
-from bot.vision import TextLine
+from bot.vision import TextLine, Vision
 
 
 class EarlyEscapeTests(unittest.TestCase):
+    def test_quick_swarm_banner_ignores_chat_and_restores_full_screen_reader(self):
+        vision = Vision.__new__(Vision)
+        vision.ocr = Mock(use_det=True, use_cls=True)
+        def read_row(image, **options):
+            self.assertEqual(options, {"use_det": False, "use_cls": False})
+            vision.ocr.use_det = vision.ocr.use_cls = False
+            return Mock(txts=("160 Swarm surrounds you!160",), scores=(.98,))
+        vision.ocr.side_effect = read_row
+        image = Image.new("RGB", (864, 686), "black")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((30, 550, 280, 562), fill=(240, 212, 178))
+        self.assertEqual(vision.alert_lines(image), ())
+        vision.ocr.assert_not_called()
+        draw.rectangle((350, 251, 510, 257), fill=(240, 212, 178))
+        self.assertEqual(escape_reason(vision.alert_lines(image)), "swarm")
+        self.assertTrue(vision.ocr.use_det and vision.ocr.use_cls)
+        vision.ocr.side_effect = None
+        vision.ocr.return_value = Mock(txts=("Swarm surrounds you!",), scores=(.31,))
+        self.assertEqual(vision.alert_lines(image), ())
+
+    def test_swarm_survives_healing_and_ends_without_resetting_other_retreats(self):
+        window = EscapeWindow()
+        window.warning(1, "swarm")
+        window.damage(2, 1., False)
+        self.assertTrue(window.surrounded(4.99))
+        self.assertFalse(window.can_regroup(4, 1.))
+        window.damage(4, .45, True)
+        self.assertFalse(window.surrounded(5))
+        self.assertTrue(window.active(9))
+
     def test_runner_and_last_stand_require_live_hud(self):
         for text, x, y, expected in (("Longtooth Runner", .275, .111, "runner"),
                                      ("Gordunni Brute approaches!", .5, .346, "reinforcements"),

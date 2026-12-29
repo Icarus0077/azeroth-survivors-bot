@@ -169,6 +169,7 @@ class Guide:
     _stall_tick: int | None = None
     cautious_zones: frozenset[str] = frozenset()
     closing_m: float = 0.
+    boss_rush: bool = False
     _continuous: bool = False
 
     @classmethod
@@ -185,28 +186,35 @@ class Guide:
     def combat_range(self, sample: Reading) -> float:
         return 14. if sample.zone in self.cautious_zones else 12.
 
-    def _closing_distance(self, sample: Reading) -> float:
+    def _closing_distance(self, sample: Reading) -> tuple[float, bool]:
         """Extrapolate the shrinking gap for at most one screen read."""
         old = self.last
         if (not old or not sample.kind or not sample.target or not old.target
                 or (sample.zone, sample.kind, sample.serial) != (old.zone, old.kind, old.serial)):
-            return 0.
+            return 0., False
         # The HUD counts tenths of a game second and wraps every 25.6 s.
         ticks = (sample.tick - old.tick) % 256
         if not 2 <= ticks <= 18:
-            return 0.
-        gain = math.hypot(*old.target) - math.hypot(*sample.target)
+            return 0., False
+        distance = math.hypot(*sample.target)
+        gain = math.hypot(*old.target) - distance
         speed = gain * 10 / ticks
+        # A boss dash can exceed ordinary walking speed. Treat it as a
+        # warning only, without extrapolating the entire jump into the route.
+        if (sample.kind in ("boss", "finalBoss") and distance <= 24
+                and ticks <= 12 and gain >= 6 and 10 <= speed <= 65):
+            return min(5., distance), True
         if gain < .75 or not 1.5 <= speed <= 18:
-            return 0.
-        return min(5., .8 * speed)
+            return 0., False
+        return min(5., .8 * speed), False
 
     def incoming(self, sample: Reading | None) -> bool:
-        return bool(sample and sample is self.last and sample.target and self.closing_m
-                    and math.hypot(*sample.target) - self.closing_m < self.combat_range(sample) - 3)
+        return bool(sample and sample is self.last and sample.target and
+                    (self.boss_rush or (self.closing_m and math.hypot(*sample.target) - self.closing_m
+                                        < self.combat_range(sample) - 3)))
 
     def observe(self, sample: Reading | None, now: float) -> Reading | None:
-        self.closing_m = 0.
+        self.closing_m, self.boss_rush = 0., False
         continuous, self._continuous = self._continuous, False
         if sample is None:
             return None
@@ -253,7 +261,7 @@ class Guide:
         sample = replace(sample, totems=total,
                          kills=sample.kills+self._kill_offset, serial=sample.serial+self._serial_offset)
         if continuous and not reset and 0 <= now - last_change <= 2:
-            self.closing_m = self._closing_distance(sample)
+            self.closing_m, self.boss_rush = self._closing_distance(sample)
         self._continuous = True
         self.last = sample
         self.terrain.x, self.terrain.y = sample.position
@@ -438,15 +446,17 @@ class Guide:
     def course(self, sample: Reading, heading: Point, now: float,
                retreating: bool = False, escape: bool = False, *,
                navigation: NavigationMemory | None = None,
-               hazard: OrangeHazard = OrangeHazard(), regroup: bool = False) -> CacheBearing | None:
+               hazard: OrangeHazard = OrangeHazard(), regroup: bool = False,
+               swarm: bool = False) -> CacheBearing | None:
         """Choose a reachable arc without switching the locked enemy."""
         distance = math.hypot(*sample.target) if sample.target else 0
         enemy = unit(sample.target) if distance else None
         desired = self.combat_range(sample)
         projected = distance - (self.closing_m if sample is self.last else 0.)
-        urgent = (retreating or escape or hazard.risk or hazard.melee_side is not None
+        breakout = swarm or (sample is self.last and self.boss_rush)
+        urgent = (breakout or retreating or escape or hazard.risk or hazard.melee_side is not None
                   or (enemy is not None and projected < desired - 3))
-        regroup = (regroup and escape and not retreating and not hazard.risk and not hazard.melee_side
+        regroup = (regroup and escape and not breakout and not retreating and not hazard.risk and not hazard.melee_side
                    and sample.last_totem is not None and math.hypot(*sample.last_totem) <= 2.5 * self.spacing
                    and not self.outward(sample, heading) and (not enemy or projected >= desired + 2))
         spacing = self._spacing_path(sample, heading, now) if not urgent or regroup else None
@@ -470,7 +480,7 @@ class Guide:
             preferred = unit((heading[0] - 2*side*heading[1], heading[1] + 2*side*heading[0]))
         elif self.outward(sample, heading):
             preferred = home
-        elif escape:
+        elif escape or breakout:
             # Keep the new heading after clearing a pack. Turning another
             # 45 degrees on each frame eventually leads back into the pack.
             preferred = heading
@@ -511,10 +521,31 @@ class Guide:
                 score += .4 * min(0., dot(path, heading))
             if hazard.risk:
                 view = relative(path, heading)
-                exposure = (hazard.left + 1.5*hazard.near_left if view.right < 0
-                            else hazard.right + 1.5*hazard.near_right)
+                left = hazard.left + 1.5*hazard.near_left
+                right = hazard.right + 1.5*hazard.near_right
+                exposure = left if view.right < 0 else right
+                if breakout:
+                    # Fire on both sides must not force a straight path into
+                    # the middle of a swarm. Compare the two exits instead.
+                    exposure -= min(left, right)
                 score -= 2 * (abs(view.right)*exposure + max(0., view.forward)*hazard.ahead_red)
                 score += .5 * abs(view.right) + .25 * view.forward
+            if breakout:
+                view = relative(path, heading)
+                left, centre, right = hazard.lanes
+                flank = left if view.right < 0 else right
+                score -= 4 * (max(0., view.forward) * centre + abs(view.right) * flank)
+                # Break the line of a charge. Favour a moving diagonal and
+                # avoid a turn back through the enemies behind the player.
+                score -= 2 * max(0., -view.forward)
+                if view.forward < 0:
+                    # _steer must stop and rotate for a turn over 90 degrees.
+                    # Prefer an open moving exit when the scores are close.
+                    score -= .9
+                if enemy or hazard.risk:
+                    score += 1.35 * abs(view.right) * max(0., view.forward)
+                if self.outward(sample, path):
+                    score -= 1.6
             if hazard.melee_side:
                 # The locked boss can be behind us while a different enemy
                 # closes in from a flank. Never turn through a known boundary.

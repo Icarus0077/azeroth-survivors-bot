@@ -10,7 +10,7 @@ from bot.keyboard import VK
 from bot.minimap import CacheBudget
 from bot.movement import Movement
 from bot.terrain import WaterEstimate
-from bot.zoneguide import ARCS, Guide, Reading, ZONES, dot
+from bot.zoneguide import ARCS, Guide, Reading, ZONES, dot, unit
 
 
 EAST = (1, 0)
@@ -19,6 +19,51 @@ BASE = Reading(None, None, 0, 0, 0, None, None, (0, 0), 0,
 
 
 class AdaptiveRoutes(unittest.TestCase):
+    def test_charge_can_exceed_walking_speed_but_never_carries_over_to_a_new_foe(self):
+        for zone in ZONES[1:]:
+            for kind in ("boss", "finalBoss"):
+                with self.subTest(zone=zone, kind=kind):
+                    guide = Guide()
+                    foe = replace(BASE, zone=zone, kind=kind, serial=9, target=(25, 0), tick=251)
+                    guide.observe(foe, 1)
+                    for tick, distance in ((255, 18.5), (3, 4)):
+                        current = guide.observe(replace(foe, target=(distance, 0), tick=tick), 2)
+                        self.assertTrue(guide.boss_rush)
+                        self.assertTrue(guide.incoming(current))
+                        self.assertLessEqual(guide.course(current, EAST, 2).forward, 0)
+                    guide.observe(replace(foe, tick=8), 3)
+                    guide.observe(replace(foe, serial=10, target=(5, 0), tick=13), 3.5)
+                    self.assertFalse(guide.boss_rush)
+
+    def test_feralas_swarm_keeps_moving_to_the_clear_side_on_other_maps_too(self):
+        # Measured vectors from the last seconds against Alzzin. Also mirror
+        # them so the solution cannot depend on a fixed turn direction.
+        for zone in ZONES[1:]:
+            for sign in (-1, 1):
+                with self.subTest(zone=zone, sign=sign):
+                    guide = Guide()
+                    player = replace(BASE, zone=zone, kind="boss", serial=9, position=(-8.25, -36*sign),
+                                     target=(22, 12*sign))
+                    heading = unit((-.2, -.98*sign))
+                    hazard = OrangeHazard(True, .5, .25, .35, .19, .42, True, .25, "left",
+                                          (0., .66, .43))
+                    if sign < 0:
+                        hazard = replace(hazard, left=.19, near_left=.42, right=.5, near_right=.25,
+                                         melee_side="right", lanes=(.43, .66, 0.))
+                    route = guide.course(player, heading, 1, escape=True, swarm=True, hazard=hazard)
+                    self.assertGreater(route.forward, 0)
+                    self.assertLess(route.right*sign, -.5)
+                    x, y = heading
+                    path = (route.forward*x - route.right*y, route.forward*y + route.right*x)
+                    self.assertLessEqual(dot(path, player.target), 1e-6)
+                    self.assertFalse(guide.outward(player, path))
+                    guide.terrain.remember(path, "D", 1, boundary=True)
+                    other = guide.course(player, heading, 2, escape=True, swarm=True, hazard=hazard)
+                    if other:
+                        alternate = (other.forward*x-other.right*y, other.forward*y+other.right*x)
+                        self.assertIsNone(guide.terrain.avoid(alternate, 2))
+                        self.assertLessEqual(dot(alternate, player.target), 1e-6)
+
     def test_only_recent_finished_runs_in_the_same_zone_adjust_range(self):
         death = {"zone": "Feralas", "outcome": "defeat", "defeat_cause": {"attack": "Melee"}}
         win = {"zone": "Feralas", "outcome": "victory"}
