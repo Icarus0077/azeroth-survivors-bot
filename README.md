@@ -49,6 +49,7 @@ Als de bot na een resultaat de Armory niet kon bijwerken, kun je de uitrustingss
 De bot leest screenshots van het speltabblad met OCR op 75% van de schermgrootte. In de achtergrondmodus gaan toets- en muisacties via de lokale Brave-debugverbinding naar dat tabblad, zonder Windows-focus over te nemen. De groene balk bij het portret bepaalt de gezondheid; het paarse getal onderaan is ervaring.
 
 Bij level-ups leert de bot eerst de ontbrekende voorkeursspreuken. Tot die vier compleet zijn telt de zeldzaamheidsbonus niet mee. De bot kiest extra doelen, kortere cooldowns, meer bereik en langere duur. Ook bonussen voor schade, genezing, gezondheid en critical strike tellen mee. Hij vergelijkt bij upgrades de oude en de nieuwe waarde. Zo levert −15% naar −24% cooldowns 9 procentpunten winst op.
+Een nog ontbrekende Frost Shock krijgt voorrang op een volgende Healing Wave-rang wanneer de gezondheid voldoende hoog is. Bij direct levensgevaar blijft Healing Wave voorrang houden.
 
 Bij een zwak aanbod kan de bot tijdens een run maximaal drie keer **Reroll** gebruiken. Hij leest de zichtbare teller op het keuzescherm, bewaart minstens één kans voor een item en rolt een scherm hoogstens eenmaal opnieuw. Een aangeboden Healing Wave, andere voorkeursvaardigheid of gewenst sieraad houdt voorrang. Na de klik wacht hij op de nieuwe kaarten voordat hij er een kiest.
 Een Common of Uncommon sieraad dat in dezelfde run al is gekozen, verdringt geen nieuw nuttig item alleen vanwege de voorkeursnaam.

@@ -306,6 +306,16 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((magma, healing), .1, set()), healing)
         self.assertEqual(choose_card((magma, healing), .4, set()), healing)
 
+    def test_learns_frost_before_more_healing_ranks_unless_in_immediate_danger(self):
+        heal = Card(1, "Healing Wave", "UNCOMMON", False, .28, .54)
+        frost = Card(2, "Frost Shock", "COMMON", True, .72, .54)
+        lines = (TextLine("Rank 7 » 8 +4% healing", .28, .61, 1),)
+        known = {"magma totem", "healing wave", "searing totem"}
+        self.assertEqual(choose_card((heal, frost), 1., known, lines), frost)
+        self.assertEqual(choose_card((heal, frost), .31, known, lines), heal)
+        faster = (TextLine("Rank 7 » 8 -6% cooldown", .28, .61, 1),)
+        self.assertEqual(choose_card((heal, frost), .50, known, faster), heal)
+
     def test_incomplete_build_preserves_slots_and_ignores_rarity(self):
         new_legendary = Card(1, "Flame Shock", "LEGENDARY", True, .28, .54)
         chain = Card(2, "Chain Lightning", "COMMON", False, .72, .54)

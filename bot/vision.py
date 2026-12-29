@@ -428,6 +428,26 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     preferred = set(PREFERRED_SPELLS)
     if any(canonical_spell(card.name) in preferred for card in cards):
         cards = tuple(card for card in cards if canonical_spell(card.name) != "lightning bolt")
+    missing = preferred - (known_spells or set())
+    # A NEW SPELL label is direct evidence even if earlier OCR marked it learned.
+    missing.update(canonical_spell(card.name) for card in cards
+                   if card.is_new and canonical_spell(card.name) in preferred)
+    new_preferred = [card for card in cards if card.is_new
+                     and canonical_spell(card.name) in missing]
+    if new_preferred:
+        # Learn the requested build before repeatedly raising an existing
+        # Healing Wave rank. An urgent healing card can still save a low-HP
+        # run when its cooldown is visibly shorter.
+        new_healing = [card for card in new_preferred
+                       if canonical_spell(card.name) == "healing wave"]
+        if new_healing:
+            return max(new_healing, key=score)
+        healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
+        if healing and health is not None and (
+                health < .4 or (health < .55 and any(
+                    cooldown_gain(_changes(_card_text(card, lines))) > 0 for card in healing))):
+            return max(healing, key=score)
+        return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(canonical_spell(card.name)))
     # Healing cooldowns and emergency healing still matter at high rank.
     # Rank and name are often legible even when the bonus text is obscured.
     healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
@@ -452,15 +472,6 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         chosen_heal = max(healing, key=lambda card: (healing_priority(card), score(card)))
         if healing_priority(chosen_heal) > 0:
             return chosen_heal
-    missing = preferred - (known_spells or set())
-    # A NEW SPELL label is direct evidence even if earlier OCR marked it learned.
-    missing.update(canonical_spell(card.name) for card in cards
-                   if card.is_new and canonical_spell(card.name) in preferred)
-    if missing:
-        new_preferred = [card for card in cards if card.is_new
-                         and canonical_spell(card.name) in missing]
-        if new_preferred:
-            return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(canonical_spell(card.name)))
     # Compare uncapped gains. With equal targets (including zero), prefer
     # more area, then shorter cooldowns, regardless of rarity or wave.
     upgrades = []
