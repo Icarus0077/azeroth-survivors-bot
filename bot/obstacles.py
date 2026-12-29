@@ -161,7 +161,7 @@ class ForwardProgress:
         self.previews.clear()
 
     def update(self, position: tuple[float, float] | None, tick: int | None,
-               forward: bool, *, preview: bool = False) -> float | None:
+               forward: bool, *, preview: bool = False, breakout: bool = False) -> float | None:
         """Return the size of a blocked step or confined back-and-forth."""
         if position is None or tick is None:
             self.reset()
@@ -193,7 +193,10 @@ class ForwardProgress:
             if step < .8:
                 self.previews.append(preview)
                 self.previews = self.previews[-4:]
-                if preview and sum(self.previews) >= 3:
+                # In a pack even an intervening escape pivot can cost the
+                # last few seconds. Still require an actual obstacle cue.
+                pinned = breakout and len(self.previews) >= 2 and any(self.previews[-2:])
+                if pinned or (preview and sum(self.previews) >= 3):
                     self.previews.clear()
                     return step
             return None

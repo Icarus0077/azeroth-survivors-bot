@@ -49,8 +49,10 @@ def escape_reason(lines: tuple[TextLine, ...]) -> str | None:
     text = re.sub(r"[^a-z]+", " ", text)
     if "refuses to fall" in text:
         return "last_stand"
-    if any(phrase in text for phrase in (
-        "pack hunts you", "swarm surrounds you", "wall of foes closes in", "stampede charges through",
+    # Quick OCR can join two words or split them over the two warning rows.
+    compact = text.replace(" ", "")
+    if any(phrase in compact for phrase in (
+        "packhuntsyou", "swarmsurroundsyou", "walloffoesclosesin", "stampedechargesthrough",
     )):
         return "swarm"
     if any(phrase in text for phrase in (
@@ -98,8 +100,10 @@ class EscapeWindow:
     def warning(self, now: float, reason: str | None) -> None:
         # A distant auto-target can remain selected while the player is safe.
         # Repeated close labels and damage keep the escape active independently.
-        if reason == "swarm":
-            self.swarm_until = now + 6
+        if reason in ("swarm", "reinforcements"):
+            # Start opening a path as the pack approaches, before the next
+            # hit. A later reinforcement banner must not shorten a breakout.
+            self.swarm_until = max(self.swarm_until, now + (6 if reason == "swarm" else 4))
             self.direct_until = max(self.direct_until, self.swarm_until)
         if reason and not (reason == "runner" and self.runner_visible):
             duration = {"last_stand": 6, "runner": 3, "reinforcements": 3}.get(reason, 4)
@@ -130,10 +134,15 @@ class OrangeHazard:
     ahead_red: float = 0.0
     melee_side: str | None = None
     lanes: tuple[float, float, float] = (0., 0., 0.)
+    multiple_enemies: bool = False
 
     @property
     def flanked(self) -> bool:
         return self.melee_side in ("both", "surrounded")
+
+    @property
+    def group(self) -> bool:
+        return self.multiple_enemies or self.flanked
 
     @property
     def melee_ahead(self) -> bool:
@@ -147,17 +156,17 @@ class OrangeHazard:
         return "A" if left_exposure < right_exposure else "D"
 
 
-def _close_enemy_side(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> str | None:
-    """Large scarlet world labels give a screen side, not a distance in metres."""
+def _enemy_labels(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> tuple[str | None, bool]:
+    """React to a pair of approaching enemies before either label is large."""
     # The 864 x 686 view excludes portraits, boss bar, minimap, chat and damage meter.
     ink = ((red > 170) & (green < 49) & (blue < 49)).astype(np.uint8)
     ink[:117] = ink[531:] = 0
     ink[:188, 700:] = 0
     rows = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, 14), np.uint8))
-    best, side = 0, None
+    labels = []
     sides = set()
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(rows)[2][1:]:
-        if not (20 <= h <= 62 and w >= max(96, 3 * h)):
+        if not (14 <= h <= 62 and w >= max(72, 3 * h)):
             continue
         # Reject solid attacks, red beams and broad spell effects.
         letters = ink[y:y+h, x:x+w]
@@ -167,14 +176,25 @@ def _close_enemy_side(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> s
             continue
         centre = x + w / 2
         location = "left" if centre < 380 else "right" if centre > 484 else "centre"
+        # A name and its centred subtitle (e.g. a faction) belong to
+        # one unit. Two vertically adjacent rows must not invent a pack.
+        if any(abs(centre-cx) < .15*max(w, width) and abs(y-cy) < 1.8*max(h, height)
+               for _, _, width, height, cx, cy in labels):
+            continue
         sides.add(location)
-        if w * h > best:
-            best, side = w * h, location
+        labels.append((w*h, location, w, h, centre, y))
+    if not labels:
+        return None, False
+    _, side, width, height, _, _ = max(labels)
+    if len(labels) == 1:
+        return (side if height >= 20 and width >= 96 else None), False
     # A large label on one flank should not hide enemies on the other.
     # If the middle is occupied too, don't advertise it as an opening.
     if "left" in sides and "right" in sides:
-        return "surrounded" if "centre" in sides else "both"
-    return side
+        return ("surrounded" if "centre" in sides else "both"), True
+    if "centre" in sides and len(sides) > 1:
+        side = "left" if "left" in sides else "right"
+    return side, True
 
 
 def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
@@ -240,5 +260,6 @@ def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
            & (green > blue * 1.05)).astype(np.uint8)
     hot = cv2.morphologyEx(hot, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
     lanes = tuple(float(hot[240:380, x:y].mean()) for x, y in ((78, 282), (315, 549), (582, 786)))
+    side, multiple = _enemy_labels(red, green, blue)
     return OrangeHazard(risk, left, near_left, underfoot, right, near_right, ring, ahead_red,
-                        _close_enemy_side(red, green, blue), lanes)
+                        side, lanes, multiple)

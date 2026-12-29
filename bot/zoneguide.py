@@ -20,6 +20,8 @@ ZONES = (None, "Elwynn Forest", "Duskwood", "Warsong Gulch", "Un'Goro Crater",
          "Alterac Valley", "Blackrock Mountain", "Scholomance", "Gates of Ahn'Qiraj",
          "Naxxramas")
 KINDS = (None, "elite", "guardian", "boss", "finalBoss")
+# Distance in metres covered by a moving turn and the next screen read.
+STEP_REACH = 9.
 
 
 @dataclass(frozen=True)
@@ -375,10 +377,9 @@ class Guide:
 
     @staticmethod
     def outward(sample: Reading, heading: Point) -> bool:
-        """One moving turn plus the next screen read can cover about 9 m."""
         x, y = sample.position
         return (dot(sample.position, heading) >= 0
-                and math.hypot(x + 9*heading[0], y + 9*heading[1]) > 43)
+                and math.hypot(x + STEP_REACH*heading[0], y + STEP_REACH*heading[1]) > 43)
 
     @staticmethod
     def roam_turn(sample: Reading, heading: Point) -> str | None:
@@ -460,6 +461,10 @@ class Guide:
         desired = self.combat_range(sample)
         projected = distance - (self.closing_m if sample is self.last else 0.)
         breakout = swarm or (sample is self.last and self.boss_rush)
+        if breakout and projected > desired + 2 * STEP_REACH:
+            # Keep the target lock. A distant guardian on the inside must
+            # not veto every inward escape from enemies already in melee.
+            enemy = None
         if not breakout or now >= self._exit_until:
             self._exit_direction = None
         urgent = (breakout or retreating or escape or hazard.risk or hazard.melee_side is not None

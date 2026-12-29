@@ -124,6 +124,13 @@ class Movement:
     def _escape_label(self, action: str) -> str:
         return f"memory_avoid_{action}" if self.memory_avoidance else f"boundary_{action}"
 
+    @staticmethod
+    def _pivot_seconds(course: CacheBearing) -> float:
+        # A route behind the camera takes several short turns. Cover up to
+        # a quarter turn before rechecking, without walking into the hazard.
+        angle = abs(math.atan2(course.right, course.forward))
+        return min(.5, max(.16, angle / math.pi))
+
     def _steer(self, keyboard: GameKeyboard, course: CacheBearing, action: str,
                can_backtrack: bool) -> str:
         """Turn in short steps, keeping off the forward key when facing danger."""
@@ -136,6 +143,8 @@ class Movement:
         if abs(angle) > math.radians(90):
             keys = ("S", turn) if can_backtrack else turn
             duration = .4 if can_backtrack and action == "critical_retreat_range" else .32
+            if not can_backtrack and action in ("attack_escape", "orange_route", "critical_retreat_range"):
+                duration = self._pivot_seconds(course)
             return self._pulse(keyboard, keys, duration, action)
         self.walked_forward = True
         if abs(angle) < math.radians(14):
@@ -406,7 +415,13 @@ class Movement:
                 # turn indefinitely on a static screen.
                 self.visual_turn = None
             else:
-                return self._pulse(keyboard, self.visual_turn, .25 if wall_turn else .36, "obstacle_preview")
+                duration = .25 if wall_turn else .36
+                if (guided and under_attack and rear_blocked and course and wall_turn
+                        and course.right * (1 if wall_turn == "D" else -1) > 0):
+                    # The far side of the opening may be behind the camera.
+                    # Pivot toward it once, then inspect the lane before W.
+                    duration = max(duration, self._pivot_seconds(course))
+                return self._pulse(keyboard, self.visual_turn, duration, "obstacle_preview")
         elif not building.obstacle_turn:
             if self.visual_turn and now <= self.visual_until:
                 # Move past the post on the clear side before a cache or
@@ -424,6 +439,10 @@ class Movement:
                 self.orange_blocked_retries % 2 == 0) else safer
             if wall_turn:
                 self.orange_direction = wall_turn
+            elif guided and course and abs(course.right) > .1:
+                # The guide has already excluded the newly blocked approach,
+                # the locked enemy and known boundaries.
+                self.orange_direction = "D" if course.right > 0 else "A"
             self.orange_phase = "blocked_turn"
             self.orange_phase_at = now
             self.orange_clear_frames = 0
@@ -452,7 +471,7 @@ class Movement:
                 turn = "D" if course.right > 0 else "A"
                 if course.forward < -.7 and walked_forward and not rear_blocked:
                     return self._pulse(keyboard, ("S", turn), .3, "orange_inland")
-                return self._pulse(keyboard, turn, .32, "orange_inland")
+                return self._pulse(keyboard, turn, self._pivot_seconds(course), "orange_inland")
             return self._steer(keyboard, CacheBearing(1, hx*x+hy*y, hx*y-hy*x),
                                "orange_inland", walked_forward and not rear_blocked)
         if orange.risk and guided and course is not None:
@@ -535,7 +554,7 @@ class Movement:
             if avoidance:
                 # The current heading is blocked. Rotate clear before W.
                 turn = "D" if course.right > 0 else "A"
-                return self._pulse(keyboard, turn, .32, "critical_retreat_turn" if self.retreating
+                return self._pulse(keyboard, turn, self._pivot_seconds(course), "critical_retreat_turn" if self.retreating
                                    else "attack_escape")
             # Allow one follow-up during a sharp turn, only along a recently
             # walked stretch and with a fresh rear check.

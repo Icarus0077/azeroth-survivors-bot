@@ -16,7 +16,7 @@ import numpy as np
 from bot.game_clock import GameClock
 from bot.minimap import map_translation
 from bot.obstacles import BlockedApproach, NavigationMemory
-from bot.vision import TextLine
+from bot.vision import TOTEM_SPELLS, TextLine, canonical_spell
 
 
 _VERSION = 1
@@ -42,6 +42,10 @@ _DEFAULT_USER_GOALS = {
     "health_loss": "Neem bij snel gezondheidsverlies eerder afstand, ook bij gewone vijanden.",
     "spell_priority": ("Geef Healing Wave en een kortere cooldown voor genezing extra voorrang. "
                        "Kies ook kortere cooldowns voor Magma Totem en Searing Totem."),
+    "totem_upgrades": ("Langer overleven gaat voor. Verbeter Magma Totem en Searing Totem al vroeg. "
+                       "Kies bij minstens 90% gezondheid vanaf Healing Wave rang 3 extra doelwitten, "
+                       "area, kortere cooldown of een achtergebleven totem boven extra genezing. "
+                       "Behoud voorrang voor de genezingscooldown en voor genezing bij lage gezondheid."),
     "rerolls": ("Gebruik maximaal drie zichtbare Rerolls per run voor betere spreuken of items. "
                 "Neem voorkeursvaardigheden en gewenste sieraden direct; bewaar minstens één kans "
                 "voor een item en rol elk keuzescherm hoogstens eenmaal opnieuw."),
@@ -152,6 +156,11 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     gaps = []
     combat_range = None
     fight_totem_distances = []
+    totem_offers = 0
+    upgrade_clicks: dict[str, int] = {}
+    upgrade_ranks: dict[str, set[int]] = {}
+    seen_ranks: dict[str, int] = {}
+    first_upgrade = None
     confirmed_kills = 0
     jump_attempts = 0
     opened_caches: set[tuple[int, int, int]] = set()
@@ -175,6 +184,28 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
                         continue
                     opened_caches.add(purchase)
             counts[kind] = counts.get(kind, 0) + 1
+            if kind == "card" and record.get("screen") == "level_up" and isinstance(record.get("choices"), list):
+                # Only a later card showing the rank can confirm progress.
+                # Keep submitted clicks separate from ranks seen on screen.
+                offered = False
+                for card in record["choices"]:
+                    if not isinstance(card, dict) or card.get("is_new") is not False:
+                        continue
+                    name = canonical_spell(str(card.get("name")))
+                    if name not in TOTEM_SPELLS:
+                        continue
+                    offered = True
+                    rank = card.get("rank_before")
+                    if type(rank) is int and rank > 0:
+                        seen_ranks[name] = max(rank, seen_ranks.get(name, 0))
+                    if (record.get("click_sent") is True and type(record.get("number")) is int
+                            and card.get("number") == record["number"]):
+                        upgrade_clicks[name] = upgrade_clicks.get(name, 0) + 1
+                        if type(rank) is int and rank > 0:
+                            upgrade_ranks.setdefault(name, set()).add(rank)
+                        if first_upgrade is None and type(record.get("game_seconds")) is int:
+                            first_upgrade = record["game_seconds"]
+                totem_offers += int(offered)
             if kind == "zone_guide" and record.get("active") and record.get("combat_range_m") in (12, 14):
                 combat_range = record["combat_range_m"]
             if kind == "steering" and record.get("target"):
@@ -264,6 +295,9 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
                            round(sum(fight_totem_distances) / len(fight_totem_distances), 2)
                            if fight_totem_distances else None)},
             "totems": totems, "confirmed_focus_kills": confirmed_kills,
+            "totem_cards": {"offers": totem_offers, "upgrade_clicks": upgrade_clicks,
+                            "distinct_ranks_clicked": {name: sorted(ranks) for name, ranks in upgrade_ranks.items()},
+                            "first_upgrade_click_s": first_upgrade, "highest_rank_shown": seen_ranks},
             "game_seconds": game_seconds, "elapsed_seconds": round(elapsed, 1),
             "boundary_warnings": boundary_warnings, "obstacle_stalls": obstacle_stalls,
             "obstacle_jump_attempts": jump_attempts,

@@ -31,7 +31,7 @@ from bot.reroll import Rerolls
 from bot.terrain import detect_water
 from bot.vision import (TOTEM_SPELLS, Vision, canonical_spell, choose_card, choose_treasure,
                         hud_health_fraction, movement_in_chat, preferred_jewelry,
-                        totem_area_gain, totem_extra_targets)
+                        spell_details)
 from bot.window import (activate_game_window, capture_client, enable_dpi_awareness,
                         find_game_window, game_is_foreground, restore_from_assistant_window)
 from bot.zoneguide import Guide, decode
@@ -57,6 +57,16 @@ def main() -> None:
         with log_path.open("a", encoding="utf-8") as file:
             file.write(line + "\n")
         print(line, flush=True)
+
+    def record_turn_stall(timer: str | None) -> None:
+        # A series of pivots does not prove a collision on the new heading.
+        # Keep the evidence locally without adding a permanent terrain mark.
+        progress.reset()
+        image.save(run_dir / f"obstacle-{int(captured_at-start):04d}.png", compress_level=1)
+        log("obstacle_stall", timer=timer, zone=boss_route.zone,
+            displacement=round(blocked_step, 1), position=sample.position,
+            heading=heading, previous_action=last_movement_result, reason="turns",
+            wall_side=building.wall_side, scenery=building.scenery)
 
     vision = Vision()
     movement = Movement(hwnd)
@@ -172,7 +182,16 @@ def main() -> None:
                 hit = False
                 contact = False
                 fast_health = None
-                if last_state == "playing":
+                # The first live frame after choosing a card is often the
+                # only chance to get clear of melee. The dimmed menu has
+                # neither a live ZoneGuide tick nor a readable health bar.
+                after_choice = bool(last_state in ("level_up", "treasure")
+                                    and last_click >= level_up_since and heading and sample
+                                    and previous and sample.zone == previous.zone
+                                    and sample.tick != previous.tick
+                                    and (flight.active(captured_at) or
+                                         (last_health is not None and last_health < RETREAT_BELOW)))
+                if last_state == "playing" or after_choice:
                     fast_health = hud_health_fraction(image)
                     peak = health_window.observe(captured_at, fast_health)
                     hit = guide.quick_retreat(sample, peak, fast_health)
@@ -185,11 +204,6 @@ def main() -> None:
                         last_health = fast_health
                 escaping = movement.river.active
                 building = detect_building(image, in_river=water.surrounded or escaping)
-                blocked_step = progress.update(sample.position if sample else None,
-                                               sample.tick if sample else None,
-                                               movement.walked_forward and last_state == "playing",
-                                               preview=last_movement_result in ("obstacle_preview",
-                                                                                "obstacle_clearance"))
                 inland = None if building.inside else bank_turn(image)
                 # Keep the last few seconds of a dangerous fight locally. PNG
                 # encoding must not hold up the escape itself.
@@ -208,14 +222,23 @@ def main() -> None:
                 banner = None
                 if fast_health and not chat_cancelled and fast_dodges < 3:
                     banner = escape_reason(vision.alert_lines(image))
-                fast_alert = banner in ("attack", "swarm", "last_stand")
+                fast_alert = banner in ("attack", "swarm", "last_stand", "reinforcements")
                 if fast_alert:
                     flight.warning(captured_at, banner)
-                if contact and orange.flanked:
+                # Burst damage beside one visible mob can precede the
+                # second readable name. Never reverse into that chase.
+                if (contact and orange.group) or (hit and (contact or flight.runner_visible)):
                     flight.warning(captured_at, "swarm")
                 swarm = flight.surrounded(captured_at)
+                resume_escape = bool(after_choice and fast_health and
+                                     (fast_health < RETREAT_BELOW or swarm or hit or contact or orange.risk))
+                blocked_step = progress.update(
+                    sample.position if sample else None, sample.tick if sample else None,
+                    movement.walked_forward and (last_state == "playing" or resume_escape),
+                    preview=last_movement_result in ("obstacle_preview", "obstacle_clearance"),
+                    breakout=swarm)
                 at_wall = bool(building.wall_side or building.obstacle_turn)
-                danger = (orange.risk or hit or contact or incoming or fast_alert
+                danger = (orange.risk or hit or contact or incoming or fast_alert or resume_escape
                           or (at_wall and flight.active(captured_at)))
                 terrain_risk = (water.risk or water.surrounded or building.inside or building.turn_away
                                 or building.obstacle_turn or outward or blocked_step is not None
@@ -245,20 +268,33 @@ def main() -> None:
                 # A wall can force a turn in place. Recheck the new heading
                 # immediately instead of waiting for OCR with no movement key
                 # held. Require fresh game ticks and a visible health bar for
-                # follow-ups. Always return to a full read after three steps.
-                urgent = (sample and previous and sample.tick != previous.tick and heading
-                          and fast_health is not None and (fast_health < RETREAT_BELOW or swarm or guide.boss_rush)
+                # follow-ups. After three steps allow one last check for a
+                # clear opening if the last turn left us stopped in a pack.
+                fresh = (sample and previous and sample.tick != previous.tick and heading
+                         and fast_health is not None)
+                after_turn = last_movement_result in ("obstacle_preview", "obstacle_clearance",
+                                                      "obstacle_reorient", "orange_blocked_turn") or (
+                    not movement.walked_forward and last_movement_result in (
+                        "attack_escape", "orange_inland", "orange_route", "critical_retreat_turn"))
+                urgent = (fresh and (fast_health < RETREAT_BELOW or swarm or guide.boss_rush
+                                     or (after_turn and flight.active(captured_at)))
                           and not movement.boundary_pending and not movement.boundary_phase)
-                after_turn = last_movement_result in ("obstacle_preview", "obstacle_clearance", "obstacle_reorient")
-                quick = ((fast_dodges == 0 and danger)
-                         or (fast_dodges < 3 and urgent and (danger or after_turn)))
-                if (quick and last_state == "playing" and not chat_cancelled
-                        and blocked_step is None
+                pinned = bool(blocked_step is not None and not movement.walked_forward
+                              and urgent and swarm and fast_health > 0)
+                quick = ((fast_dodges == 0 and (danger or (fresh and building.scenery)))
+                         or (fast_dodges < 3 and urgent and (danger or after_turn or pinned))
+                         or (fast_dodges == 3 and urgent and swarm and after_turn
+                             and not at_wall and not terrain_risk and fast_health > 0))
+                if (quick and (last_state == "playing" or resume_escape) and fast_health
+                        and not chat_cancelled
+                        and (blocked_step is None or pinned)
                         and not (water.risk or water.surrounded or movement.river.active
                                  or movement.shore_direction is not None
                                  or building.inside or building.turn_away or inland is not None)):
                     fast_dodges += 1
                     quick_now = time.monotonic()
+                    quick_timer = (f"{last_game_seconds // 60:02d}:{last_game_seconds % 60:02d}"
+                                   if last_game_seconds else None)
                     guard = guide.guard(sample, heading, navigation, quick_now)
                     dodge = (guide.course(sample, heading, quick_now, escape=True, swarm=swarm,
                                           wall_side=building.wall_side,
@@ -269,24 +305,28 @@ def main() -> None:
                             zone=boss_route.zone, game_seconds=last_game_seconds)
                     if contact:
                         flight.close_enemy(quick_now)
-                        log("melee_warning", side=orange.melee_side, fast=True,
+                        log("melee_warning", side=orange.melee_side, group=orange.group, fast=True,
                             health=last_health, zone=boss_route.zone, game_seconds=last_game_seconds)
                     quick_result = movement.step(keyboard, False, water, None, building,
+                                                 preview_stall=pinned,
                                                  orange=orange, health=last_health, heading=heading,
                                                  course=dodge, escape=incoming or flight.active(quick_now),
                                                  outward=outward,
                                                  avoidance=guard, guided=bool(sample),
                                                  rear_blocked=swarm or guide.rear_blocked(sample, heading, navigation, quick_now))
+                    if pinned:
+                        record_turn_stall(quick_timer)
                     last_movement_result = quick_result
                     log("obstacle_recovery" if quick_result.startswith("obstacle_") else
                         "orange_avoidance" if orange.risk else "critical_retreat",
-                        action=quick_result, fast=True, step=fast_dodges, health=last_health,
+                        action=quick_result, fast=True, after_choice=resume_escape,
+                        step=fast_dodges, health=last_health,
                         swarm=swarm, turn=round(dodge.right, 2) if dodge else None,
                         wall_side=building.wall_side, obstacle_turn=movement.visual_turn,
+                        scenery=building.scenery,
                         position=sample.position if sample else None,
                         distance_m=round(math.hypot(*sample.target), 2) if sample and sample.target else None,
-                        timer=None if not last_game_seconds else
-                        f"{last_game_seconds // 60:02d}:{last_game_seconds % 60:02d}",
+                        timer=quick_timer,
                         zone=boss_route.zone, boss=boss_route.target if boss_route.due else None,
                         ring=orange.ring, ahead_red=round(orange.ahead_red, 2),
                         left=round(orange.left, 2), near_left=round(orange.near_left, 2),
@@ -418,10 +458,12 @@ def main() -> None:
                     continue
                 if observation.state in ("level_up", "treasure"):
                     keyboard.release_all()
-                    # Card art and rarity labels animate in after the title.
+                    movement.walked_forward = False
+                    # Card art animates in after the title, and the chosen
+                    # card can linger alone as the others fade after a click.
                     if not observation.cards or ((len(observation.cards) < 3 or
                                                   any(card.name == "UNKNOWN" for card in observation.cards))
-                                                 and now - level_up_since < 2.0):
+                                                 and now - max(level_up_since, last_click) < 2.0):
                         time.sleep(0.25)
                         continue
                     if not rerolls.offer_ready(observation.cards, observation.lines, now):
@@ -454,9 +496,7 @@ def main() -> None:
                             time.sleep(0.25)
                             continue
                         item = preferred_jewelry(card, observation.lines) if observation.state == "treasure" else None
-                        choices = [dict(c.__dict__,
-                                        totem_extra_targets=totem_extra_targets(c, observation.lines),
-                                        totem_area_gain=totem_area_gain(c, observation.lines))
+                        choices = [dict(c.__dict__, **spell_details(c, observation.lines))
                                    for c in observation.cards]
                         # Reuse the state image only if it is this exact offer. The
                         # first frame may still be animating when the menu appears.
@@ -470,8 +510,7 @@ def main() -> None:
                         sent = click_client(hwnd, round(image.width * card.x), round(image.height * card.y))
                         log("card", number=card.number, name=card.name, rarity=card.rarity,
                             screen=observation.state, item=item, game_seconds=last_game_seconds,
-                            totem_extra_targets=totem_extra_targets(card, observation.lines),
-                            totem_area_gain=totem_area_gain(card, observation.lines),
+                            health_at_choice=last_health, **spell_details(card, observation.lines),
                             choices=choices, click_sent=sent, offer_frame=offer_frame)
                         if sent:
                             if observation.state == "level_up" and card.name != "UNKNOWN":
@@ -497,8 +536,10 @@ def main() -> None:
                 hud_visible = any(line.y < .17 and (
                     "next boss in" in line.text.casefold()
                     or line.text.casefold().startswith("kills ")) for line in observation.lines)
-                if observation.timer is None and observation.health is None and not hud_visible:
+                if observation.health == 0 or (
+                        observation.timer is None and observation.health is None and not hud_visible):
                     keyboard.release_all()
+                    movement.walked_forward = False
                     last_movement_result = None
                     time.sleep(.1)
                     continue
@@ -508,7 +549,7 @@ def main() -> None:
                 reason = escape_reason(observation.lines) or banner
                 flight.damage(now, observation.health, hit)
                 flight.warning(now, reason)
-                if orange.flanked:
+                if orange.group:
                     flight.warning(now, "swarm")
                 swarm = flight.surrounded(now)
                 if reason:
@@ -516,7 +557,7 @@ def main() -> None:
                         health=last_health, reason=reason)
                 if orange.melee_side:
                     flight.close_enemy(now)
-                    log("melee_warning", side=orange.melee_side, fast=False,
+                    log("melee_warning", side=orange.melee_side, group=orange.group, fast=False,
                         health=last_health, zone=boss_route.zone, game_seconds=last_game_seconds)
                 escape = incoming or flight.active(now)
                 cache = None
@@ -594,14 +635,7 @@ def main() -> None:
                     recovering=movement.obstacle_phase in (3, 5))
                 preview_stall = safe_ground and blocked_step is not None and not movement.walked_forward
                 if preview_stall:
-                    # Several pivots at one spot reveal a stuck turn, but
-                    # never prove a collision on the new camera heading.
-                    progress.reset()
-                    image.save(run_dir / f"obstacle-{int(now-start):04d}.png")
-                    log("obstacle_stall", timer=observation.timer, zone=boss_route.zone,
-                        displacement=round(blocked_step, 1), position=sample.position,
-                        heading=heading, previous_action=last_movement_result, reason="turns",
-                        wall_side=building.wall_side)
+                    record_turn_stall(observation.timer)
                 elif safe_ground and blocked_step is not None:
                     obstacle_stall = True
                     displacement = blocked_step
@@ -618,7 +652,8 @@ def main() -> None:
                     image.save(run_dir / f"obstacle-{int(now-start):04d}.png")
                     log("obstacle_stall", timer=observation.timer, zone=boss_route.zone,
                         displacement=round(displacement, 1), position=sample.position if sample else None,
-                        heading=heading, previous_action=last_movement_result, repeated=repeated_stall)
+                        heading=heading, previous_action=last_movement_result, repeated=repeated_stall,
+                        scenery=building.scenery)
                     # A red attack can take priority over the ordinary
                     # obstacle detour. The collision still belongs in memory.
                     obstacle_turn = orange.safer_turn() if orange.risk else movement.obstacle_turn
@@ -701,7 +736,7 @@ def main() -> None:
                 if movement_result.startswith("obstacle_"):
                     log("obstacle_recovery", action=movement_result, timer=observation.timer,
                         zone=boss_route.zone, attempt=movement.obstacle_attempts,
-                        wall_side=building.wall_side, obstacle_turn=movement.visual_turn,
+                        wall_side=building.wall_side, obstacle_turn=movement.visual_turn, scenery=building.scenery,
                         swarm=swarm, position=sample.position if sample else None,
                         remembered=bool(blocked_turn and not obstacle_stall))
                 if movement_result == "bank_retrace":

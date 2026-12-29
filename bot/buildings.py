@@ -16,6 +16,7 @@ class BuildingEstimate:
     turn_away: str | None = None
     obstacle_turn: str | None = None
     wall_side: str | None = None
+    scenery: str | None = None
 
 
 # Use the same HUD proportions as the minimap reader, at half resolution.
@@ -186,6 +187,57 @@ def _wall_profile(frame: np.ndarray) -> tuple[str | None, bool]:
     return ("left" if left > right else "right"), bool(blocked)
 
 
+def _near_scenery(view: np.ndarray) -> str | None:
+    """Check one half of the walking lane, outer edge to centre."""
+    gray = cv2.cvtColor(view, cv2.COLOR_RGB2GRAY)
+    lines = cv2.createLineSegmentDetector().detect(gray)[0]
+    if lines is None:
+        return None
+    x, y, u, v = lines.reshape(-1, 4).T
+    dx, dy = np.abs(u-x), np.abs(v-y)
+    mx, my = (x+u)/2, (y+v)/2
+    candidates = np.flatnonzero(((dy >= 40) & (dx < .4*dy)) |
+                                ((dx >= 40) & (dy < .55*dx)))
+    if len(candidates) < 2:
+        return None
+    # A trunk can stand inside an orange ring. Discard glowing lines
+    # individually so a ground spell doesn't hide the rest of the tree.
+    t = np.linspace(.08, .92, 9)
+    xs = x[candidates, None] + t*(u-x)[candidates, None]
+    ys = y[candidates, None] + t*(v-y)[candidates, None]
+    glow = cv2.dilate(view.max(axis=2), np.ones((7, 7), np.uint8))
+    hot = glow[ys.astype(int), xs.astype(int)] > 185
+    candidates = candidates[hot.mean(axis=1) <= .35]
+    posts = candidates[dy[candidates] > dx[candidates]]
+    rails = candidates[dy[candidates] < dx[candidates]]
+    for index, i in enumerate(posts):
+        for j in posts[index+1:]:
+            width = abs(mx[i]-mx[j])
+            height = max(dy[i], dy[j])
+            if not (12 <= width <= 88 and abs(my[i]-my[j]) <= .5*height):
+                continue
+            if abs((x[i]-u[i])/(y[i]-v[i]) - (x[j]-u[j])/(y[j]-v[j])) > .19:
+                continue
+            cx, cy = (mx[i]+mx[j])/2, (my[i]+my[j])/2
+            offset = view.shape[1] - cx
+            if offset > 300:
+                continue
+            # Two edges with a continuation above or below a branch.
+            if height >= 62 and offset < 177 and cy < 128:
+                if any(k not in (i, j) and abs(mx[k]-cx) < max(45, width)
+                       and abs(my[k]-cy) >= 50 and my[k] < 203 for k in posts):
+                    return "tree"
+            # Low crates enter at the feet. Require two distinct rims by
+            # the posts and stay clear of the player's armour in the middle.
+            if offset > 110 and cy >= 140 and height >= 49:
+                top, bottom = min(y[i], v[i], y[j], v[j]), max(y[i], v[i], y[j], v[j])
+                beams = [k for k in rails if abs(mx[k]-cx) < 125
+                         and min(abs(my[k]-top), abs(my[k]-bottom)) < 48]
+                if len(beams) >= 2 and np.ptp(my[beams]) > 16:
+                    return "crate"
+    return None
+
+
 def _outside(frame: np.ndarray, in_river: bool) -> BuildingEstimate:
     if in_river:
         return BuildingEstimate()
@@ -193,6 +245,12 @@ def _outside(frame: np.ndarray, in_river: bool) -> BuildingEstimate:
     turn = None if blocked else _solid_turn(frame)
     if side and (blocked or turn):
         turn = "A" if side == "right" else "D"
+    if not side and not turn:
+        left = _near_scenery(frame[155:480, 60:432])
+        right = _near_scenery(cv2.flip(frame[155:480, 432:804], 1))
+        if bool(left) != bool(right):
+            return BuildingEstimate(obstacle_turn="D" if left else "A",
+                                    wall_side="left" if left else "right", scenery=left or right)
     return BuildingEstimate(obstacle_turn=turn, wall_side=side)
 
 

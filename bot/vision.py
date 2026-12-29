@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from difflib import get_close_matches
 import re
+from typing import NamedTuple
 
 import numpy as np
 from PIL import Image
@@ -237,7 +238,12 @@ class Vision:
                     missing_targets = not _extra_targets(column) and (not changes or "target" in column)
                     missing_area = "area" in column and not any(
                         re.match(r"area\b", effect) for _, effect in changes)
-                    if missing_targets or missing_area:
+                    # The second line of a two-stat card can disappear in
+                    # the full-screen read even when the first is perfect.
+                    parsed = len(changes) + bool(_extra_targets(column))
+                    partial = (parsed < 2 and (card.rarity == "LEGENDARY"
+                               or len(re.findall(r"[+＋−–-]", column)) > parsed))
+                    if missing_targets or missing_area or partial:
                         lines_tuple += self._read_bonus(image, card, totem_column=column)
         if state in ("defeat", "victory"):
             timer = survived_timer(lines_tuple) or timer
@@ -253,7 +259,13 @@ class Vision:
         w, h = image.size
         x, y = round((card.x - .092) * w), round(.574 * h)
         region = image.crop((x, y, round((card.x + .092) * w), round(.653 * h)))
-        result = self.ocr(np.asarray(region))
+        pixels = np.asarray(region)
+        if totem_column is not None:
+            # Both the green signed number and the white stat are bright
+            # in this channel. Preserve the thin minus on the lower row.
+            ink = (pixels[:, :, 1:2] > 85).astype(np.uint8) * 255
+            pixels = np.repeat(ink, 3, axis=2)
+        result = self.ocr(pixels)
         if result.txts is None:
             return ()
         def relevant(text: str) -> bool:
@@ -261,7 +273,8 @@ class Vision:
                 # The other line on a two-bonus card may already be readable.
                 if _extra_targets(text):
                     return not _extra_targets(totem_column)
-                return _area_gain(text) > 0 and not _area_gain(totem_column)
+                return any(new > 0 and not old for new, old in zip(
+                    _totem_gains(text), _totem_gains(totem_column)))
             return any(effect.startswith(("cooldown", "healing")) for _, effect in _changes(text))
 
         return tuple(TextLine(str(text), (x + float(np.mean(box[:, 0]))) / w,
@@ -359,6 +372,46 @@ PREFERRED_SPELLS = ("healing wave", "magma totem", "frost shock", "searing totem
 TOTEM_SPELLS = {"magma totem", "searing totem"}
 
 
+def _cooldown_gain(changes: list[tuple[float, str]]) -> float:
+    return sum(max(0, change if effect.startswith("cooldown reduction") else -change)
+               for change, effect in changes if effect.startswith("cooldown"))
+
+
+def _duration_gain(changes: list[tuple[float, str]]) -> float:
+    return sum(max(0, change) for change, effect in changes if re.match(
+        r"(?:(?:spell|totem|effect|buff)s?\s+)?duration\b", effect))
+
+
+def _rank(column: str) -> int | None:
+    match = re.search(r"\brank\s+(\d+)\b", column)
+    return int(match.group(1)) if match else None
+
+
+class TotemGains(NamedTuple):
+    targets: int
+    area: float
+    cooldown: float
+    duration: float
+    damage: float
+
+
+def _totem_gains(column: str) -> TotemGains:
+    changes = _changes(column)
+    damage = sum(max(0, change) for change, effect in changes
+                 if re.match(r"damage\b(?! taken| reduction)", effect))
+    return TotemGains(_extra_targets(column), _area_gain(column),
+                      _cooldown_gain(changes), _duration_gain(changes), damage)
+
+
+def spell_details(card: Card, lines: tuple[TextLine, ...]) -> dict:
+    column = _card_text(card, lines)
+    totem = canonical_spell(card.name) in TOTEM_SPELLS
+    gains = _totem_gains(column) if totem else TotemGains(0, 0, 0, 0, 0)
+    return dict(rank_before=_rank(column), totem_extra_targets=gains.targets,
+                totem_area_gain=gains.area, totem_cooldown_gain=gains.cooldown,
+                totem_duration_gain=gains.duration, totem_damage_gain=gains.damage)
+
+
 def totem_extra_targets(card: Card, lines: tuple[TextLine, ...]) -> int:
     if canonical_spell(card.name) not in TOTEM_SPELLS:
         return 0
@@ -386,10 +439,6 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
     }
     rarity_points = {"UNKNOWN": 0, "COMMON": 0, "UNCOMMON": 4, "RARE": 8, "EPIC": 13, "LEGENDARY": 20}
 
-    def cooldown_gain(changes: list[tuple[float, str]]) -> float:
-        return sum(max(0, change if effect.startswith("cooldown reduction") else -change)
-                   for change, effect in changes if effect.startswith("cooldown"))
-
     def totem_growth(card: Card, changes: list[tuple[float, str]] | None = None) -> float:
         # Totems cast automatically. Faster casts increase placements during
         # a run; longer duration keeps more on the field as waves grow.
@@ -399,9 +448,8 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
             return 0
         if changes is None:
             changes = _changes(_card_text(card, lines))
-        cooldown = cooldown_gain(changes)
-        duration = sum(max(0, change) for change, effect in changes if re.match(
-            r"(?:(?:spell|totem|effect|buff)s?\s+)?duration\b", effect))
+        cooldown = _cooldown_gain(changes)
+        duration = _duration_gain(changes)
         stage = min(3, max(1, (game_seconds or 0) // 240))
         return min(65, stage * (2 * cooldown + .5 * duration)
                    + (min(40, 4 * cooldown) if needs_totems else 0))
@@ -445,42 +493,39 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
         if healing and health is not None and (
                 health < .4 or (health < .55 and any(
-                    cooldown_gain(_changes(_card_text(card, lines))) > 0 for card in healing))):
+                    _cooldown_gain(_changes(_card_text(card, lines))) > 0 for card in healing))):
             return max(healing, key=score)
         return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(canonical_spell(card.name)))
-    # Healing cooldowns and emergency healing still matter at high rank.
-    # Rank and name are often legible even when the bonus text is obscured.
-    healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
-    if healing:
-        def healing_priority(card: Card) -> float:
-            if card.is_new:
-                return 100
-            column = _card_text(card, lines)
-            changes = _changes(column)
-            reduction = cooldown_gain(changes)
-            rank = re.search(r"\brank\s+(\d+)\b", column)
-            if reduction > 0:
-                return 80 + reduction
-            if rank and int(rank.group(1)) < 7:
-                return 60
-            if health is not None and health < .90:
-                return 55
-            if any(gain > 0 and "healing" in effect for gain, effect in changes):
-                return 50
-            return 0
-
-        chosen_heal = max(healing, key=lambda card: (healing_priority(card), score(card)))
-        if healing_priority(chosen_heal) > 0:
-            return chosen_heal
-    # Compare uncapped gains. With equal targets (including zero), prefer
-    # more area, then shorter cooldowns, regardless of rarity or wave.
+    # Compare visible totem upgrades before ordinary spell damage and
+    # rarity. A signed duration/damage bonus on a ranked totem is useful
+    # from the opening wave, even without a cooldown or extra target.
     upgrades = []
     for card in cards:
         if canonical_spell(card.name) in TOTEM_SPELLS:
             column = _card_text(card, lines)
-            gains = (_extra_targets(column), _area_gain(column), cooldown_gain(_changes(column)))
-            if any(gains):
+            gains = _totem_gains(column)
+            if any(gains[:3]) or (_rank(column) and any(gains)):
                 upgrades.append((gains, card))
+
+    # Healing cooldowns and emergency healing still matter at high rank.
+    healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
+    if healing:
+        chosen_heal = max(healing, key=lambda c: (_cooldown_gain(_changes(_card_text(c, lines))), score(c)))
+        column = _card_text(chosen_heal, lines)
+        changes = _changes(column)
+        if _cooldown_gain(changes) or (health is not None and health < .90):
+            return chosen_heal
+        # A healthy Shaman with Healing Wave established needs crowd
+        # coverage. Don't buy every minor +healing while both totems lag.
+        heal_rank = _rank(column)
+        if ((heal_rank and heal_rank < 7) or
+                any(gain > 0 and "healing" in effect for gain, effect in changes)):
+            if health is None or not heal_rank or heal_rank < 3:
+                return chosen_heal
+            upgrades = [(gains, card) for gains, card in upgrades if any(gains[:3])
+                        or (_rank(_card_text(card, lines)) or heal_rank) < heal_rank]
+            if not upgrades:
+                return chosen_heal
     if upgrades:
         return max(upgrades, key=lambda pair: (pair[0], score(pair[1], include_rarity=False)))[1]
     if missing:

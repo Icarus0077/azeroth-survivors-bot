@@ -96,9 +96,51 @@ class SolidRoutes(unittest.TestCase):
         image = Image.new("RGB", (864, 686), (75, 96, 42))
         self.assertIsNone(detect_building(image).obstacle_turn)
         draw = ImageDraw.Draw(image)
+        draw.rectangle((200, 315, 226, 427), fill=(255, 182, 91))
+        draw.line((121, 382, 231, 376), fill=(242, 245, 191), width=6)
         for y in (221, 250, 278):
             draw.line((298, y, 560, y+5), fill=(255, 195, 40), width=7)
         self.assertIsNone(detect_building(image).obstacle_turn)
+
+    def test_narrow_trunk_and_low_crate_on_either_side_of_the_lane(self):
+        for shape in ("tree", "crate"):
+            image = Image.new("RGB", (864, 686), (79, 103, 54))
+            draw = ImageDraw.Draw(image)
+            if shape == "tree":
+                draw.polygon([(270, 166), (293, 166), (320, 320), (288, 320)], fill=(36, 50, 24))
+                draw.polygon([(277, 231), (301, 231), (306, 257), (280, 257)], fill=(91, 120, 56))
+                draw.line((282, 265, 231, 237), fill=(43, 55, 26), width=10)
+            else:
+                draw.rectangle((95, 337, 210, 456), fill=(51, 59, 25))
+                for x in (132, 164, 188):
+                    draw.line((x, 349, x+7, 444), fill=(34, 38, 19), width=6)
+                for y in (344, 450):
+                    draw.line((97, y, 219, y), fill=(82, 86, 52), width=9)
+            for side, turn, scene in (("left", "D", image),
+                                      ("right", "A", image.transpose(Image.Transpose.FLIP_LEFT_RIGHT))):
+                with self.subTest(shape=shape, side=side):
+                    detected = detect_building(scene)
+                    self.assertEqual((detected.scenery, detected.wall_side, detected.obstacle_turn),
+                                     (shape, side, turn))
+                    self.assertIsNone(detect_building(scene, in_river=True).scenery)
+
+    def test_blocked_escape_pivots_toward_clear_course_and_rechecks_before_moving(self):
+        move, keys = Movement(1), Mock()
+        with patch.object(move, "_wait", return_value=None) as wait:
+            action = move.step(keys, False, DRY, None, guided=True, escape=True, rear_blocked=True,
+                               obstacle_stall=True, orange=OrangeHazard(True, right=.9),
+                               course=CacheBearing(1, -.8, .6))
+            self.assertEqual(action, "orange_blocked_turn")
+            keys.hold.assert_called_once_with(VK["D"])
+            keys.reset_mock()
+            move.step(keys, False, DRY, None, guided=True, escape=True, rear_blocked=True,
+                      course=CacheBearing(1, -.8, .6))
+            keys.hold.assert_called_once_with(VK["D"])
+            wait.assert_called_with(keys, .5)
+            keys.reset_mock()
+            move.step(keys, False, DRY, None, guided=True, escape=True, rear_blocked=True,
+                      course=CacheBearing(1, 1, 0))
+            keys.hold.assert_called_once_with(VK["W"])
 
     def test_two_rows_of_warning_text_do_not_form_a_fence_or_hide_a_real_log(self):
         image = Image.new("RGB", (864, 686), (52, 68, 31))
@@ -190,6 +232,29 @@ class SolidRoutes(unittest.TestCase):
         for tick, x in ((60, 5.5), (65, 5.5), (70, 8), (75, 8), (80, 8),
                         (114, 8), (120, 8)):
             self.assertIsNone(tracker.update((x, -33.5), tick, False, preview=True))
+
+    def test_breakout_counts_a_stationary_escape_pivot_only_with_an_obstacle_cue(self):
+        point = (-15.25, 37.75)
+        tracker = ForwardProgress()
+        for tick in (233, 243, 250, 1):
+            self.assertIsNone(tracker.update(point, tick, False, breakout=True))
+        tracker.reset()
+        for tick in (243, 250, 250):
+            self.assertIsNone(tracker.update(point, tick, False, preview=True, breakout=True))
+        self.assertEqual(tracker.update(point, 1, False, breakout=True), 0)
+        self.assertIsNone(tracker.update(point, 8, False, preview=True, breakout=True))
+        self.assertIsNone(tracker.update((-17, 35), 14, False, preview=True, breakout=True))
+
+    def test_large_escape_turn_follows_the_open_flank_then_rechecks_before_walking(self):
+        for wall, turn, right in (("right", "A", -.44), ("left", "D", .44)):
+            move, keys = Movement(1), Mock()
+            with self.subTest(wall=wall), patch.object(move, "_wait", return_value=None) as wait:
+                action = move.step(keys, False, DRY, None, BuildingEstimate(wall_side=wall, obstacle_turn=turn),
+                                   guided=True, escape=True, course=CacheBearing(1, -.9, right),
+                                   rear_blocked=True, heading=(1, 0), health=.45)
+                self.assertEqual(action, "obstacle_preview")
+                keys.hold.assert_called_once_with(VK[turn])
+                wait.assert_called_once_with(keys, .5)
 
     def test_turn_in_place_away_from_visible_trunk_before_rechecking_boundary(self):
         for side, turn in (("right", "A"), ("left", "D")):

@@ -40,9 +40,23 @@ class BotMemoryTests(unittest.TestCase):
         self.assertEqual((goals["totems_per_run"], goals["totem_spacing_meters"]), (100, 5))
         for key in ("targeting", "combat_distance", "caches", "zone_boundaries",
                     "totem_positioning", "health_loss", "group_attacks", "spell_priority", "totem_targets",
-                    "totem_area", "escape_routes"):
+                    "totem_area", "totem_upgrades", "escape_routes"):
             self.assertTrue(goals[key])
         self.assertEqual(len(saved["runs"]), 1)
+
+    def test_totem_upgrade_clicks_and_ranks_seen_are_different_measures(self):
+        card = {"number": 2, "name": "Searing Totem", "is_new": False, "rank_before": 1}
+        pick = dict(kind="card", screen="level_up", choices=[card], number=2, click_sent=True, game_seconds=36)
+        events = [dict(pick, choices=[dict(card, is_new=True)], game_seconds=5),
+                  dict(pick, click_sent=False, game_seconds=13), pick, pick,
+                  dict(pick, number=1, choices=[dict(card, rank_before=2)], game_seconds=59),
+                  dict(pick, screen="treasure")]
+        log_path = self.root / "events.jsonl"
+        log_path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        self.assertEqual(diagnose_run(log_path)["totem_cards"], {
+            "offers": 4, "upgrade_clicks": {"searing totem": 2}, "first_upgrade_click_s": 36,
+            "distinct_ranks_clicked": {"searing totem": [1]},
+            "highest_rank_shown": {"searing totem": 2}})
 
     def test_area_replaces_old_cooldown_tiebreak_only_for_default_goal(self):
         previous = ("Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "

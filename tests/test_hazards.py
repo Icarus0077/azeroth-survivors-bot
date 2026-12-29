@@ -97,6 +97,29 @@ class EarlyEscapeTests(unittest.TestCase):
         self.assertTrue(flight.active(17))
         self.assertFalse(flight.active(18))
 
+    def test_partial_group_warning_leads_to_early_breakout_and_never_shortens_it(self):
+        approaching = TextLine("Warpwood Treant approaches!", .5, .347, .99)
+        swarm = TextLine("Swarm surroundsyou!", .5, .37, .98)
+        window = EscapeWindow()
+        window.warning(1, escape_reason((approaching,)))
+        self.assertTrue(window.surrounded(1))
+        self.assertFalse(window.surrounded(5))
+        self.assertEqual(escape_reason((approaching, swarm)), "swarm")
+        window.warning(5, escape_reason((approaching, swarm)))
+        window.warning(6, "reinforcements")
+        self.assertTrue(window.surrounded(10.9))
+        self.assertFalse(window.surrounded(11))
+
+    def test_pair_of_smaller_labels_triggers_escape_but_a_subtitle_does_not(self):
+        image = Image.new("RGB", (864, 686), (80, 95, 35))
+        draw = ImageDraw.Draw(image)
+        for x, y in ((170, 272), (170, 293), (627, 339)):
+            for offset in range(0, 98, 10):
+                draw.rectangle((x+offset, y, x+offset+3, y+15), fill=(230, 5, 5))
+            seen = detect_orange_hazard(image)
+            self.assertEqual(seen.group, x == 627)
+            self.assertEqual(seen.melee_side, "both" if x == 627 else None)
+
     def test_world_labels_on_each_side_exclude_portrait_and_chat(self):
         for x, y, side in ((115, 311, "left"), (368, 250, "centre"), (610, 415, "right"),
                            (220, 74, None), (120, 565, None)):

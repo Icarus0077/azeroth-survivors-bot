@@ -20,6 +20,34 @@ BASE = Reading(None, None, 0, 0, 0, None, None, (0, 0), 0,
 
 
 class AdaptiveRoutes(unittest.TestCase):
+    def test_far_guardian_keeps_lock_without_vetoing_inward_group_escape(self):
+        # Feralas 06:21 and 06:22, mirrored to test both flanks.
+        for zone in ZONES[1:]:
+            for sign in (-1, 1):
+                with self.subTest(zone=zone, sign=sign):
+                    guide = Guide()
+                    foe = replace(BASE, zone=zone, kind="guardian", serial=5, tick=233,
+                                  position=(-13.25, 40*sign), target=(44.5, -55*sign))
+                    first = guide.observe(foe, 0)
+                    route = guide.course(first, unit((-.43, -.9*sign)), 0, escape=True, swarm=True)
+                    self.assertGreater(route.forward, .7)
+                    self.assertGreater(route.right*sign, 0)
+                    second = guide.observe(replace(foe, tick=243, position=(-15.25, 37.75*sign),
+                                                   target=(48.25, -57.5*sign)), 1)
+                    heading = unit((-1, .07*sign))
+                    wall = "right" if sign > 0 else "left"
+                    route = guide.course(second, heading, 1, escape=True, swarm=True, wall_side=wall)
+                    self.assertLess(route.right*sign, 0)
+                    x, y = heading
+                    path = (route.forward*x - route.right*y, route.forward*y + route.right*x)
+                    self.assertFalse(guide.outward(second, path))
+                    self.assertEqual((guide.last.kind, guide.last.serial), ("guardian", 5))
+                    # The ordinary no-approach rule still protects a nearby guardian.
+                    near = replace(second, target=(8, -9*sign))
+                    route = guide.course(near, heading, 2, escape=True, swarm=True, wall_side=wall)
+                    path = (route.forward*x - route.right*y, route.forward*y + route.right*x)
+                    self.assertLessEqual(dot(path, near.target), 1e-6)
+
     def test_pass_between_pack_and_pillar_then_override_stale_turn_when_front_closes(self):
         dry = WaterEstimate(False, 0, 0, 0, 0)
         for zone in ZONES[1:]:

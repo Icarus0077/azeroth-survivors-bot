@@ -21,6 +21,80 @@ from bot.zoneguide import Reading
 
 
 class SoloRunTests(unittest.TestCase):
+    def test_empty_health_bar_does_not_send_another_escape_before_defeat(self):
+        playing = Observation("playing", (), (), .30, "05:23", False)
+        foe = Reading("Feralas", "elite", 3, 2, 1, (5, 0), None, (1, 0), 180,
+                      9, (0, 5), .7, 65535, None, 168)
+        with tempfile.TemporaryDirectory() as root:
+            path, _ = self.run_frames(Path(root), [foe, replace(foe, tick=187), None],
+                                      [playing, replace(playing, health=0., timer="05:25"),
+                                       replace(playing, state="defeat", health=None)], [0., None])
+            events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+            empty = next(i for i, e in enumerate(events) if e.get("health") == 0)
+            self.assertFalse(any(e.get("action") for e in events[empty:]))
+
+    def test_injured_shaman_leaves_on_first_live_frame_after_choice_only(self):
+        playing = Observation("playing", (), (), .32, "05:22", False)
+        cards = tuple(Card(i, name, "COMMON", False, x, .54) for i, name, x in (
+            (1, "Magma Totem", .28), (2, "Lightning Bolt", .5), (3, "Searing Totem", .72)))
+        menu = Observation("level_up", (), cards, None, None, False)
+        for zone in ZONE_BOSSES:
+            for tick, hp, live in ((168, .30, True), (148, .30, False), (168, None, False), (168, 0., False)):
+                with self.subTest(zone=zone, tick=tick, hp=hp), tempfile.TemporaryDirectory() as root, \
+                        patch.object(run, "click_client", return_value=True):
+                    base = Reading(zone, None, 3, 3, 1, None, (2, 0), (-24.75, -22.75), 183,
+                                   9, (1, 0), 3.3, 65535, None, 148)
+                    resumed = replace(base, tick=tick, position=(-23.75, -23.))
+                    frames = [base, None, resumed, None]
+                    obs = [playing, menu]
+                    if not live:
+                        obs.append(replace(menu, cards=()))
+                    obs.append(replace(playing, state="victory", health=None))
+                    path, _ = self.run_frames(Path(root), frames, obs, [None, hp],
+                                              picture=Mock(width=1000, height=800))
+                    events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                    self.assertEqual([e["action"] for e in events if e.get("after_choice")],
+                                     ["attack_escape"] if live else [])
+                    self.assertFalse(any(e["kind"] == "cache_seek" for e in events))
+
+    def test_runner_and_sudden_loss_prevent_backing_into_pack_before_second_label(self):
+        runner = (TextLine("Longtooth Runner", .27, .11, 1.),)
+        playing = Observation("playing", runner, (), .93, "05:19", False)
+        wall = BuildingEstimate(wall_side="right", obstacle_turn="A")
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                foe = Reading(zone, "elite", 3, 2, 1, (-20, 0), None, (0, 0), 180,
+                              9, (0, 5), .7, 65535, None, 130)
+                frames = [foe, replace(foe, tick=135, position=(4, 0)), None]
+                obs = [playing, replace(playing, state="victory", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs, [.61, None],
+                                          buildings=[BuildingEstimate(), wall, BuildingEstimate()])
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                moves = [(e["action"], e["swarm"]) for e in events if e.get("action") and e.get("fast")]
+                self.assertEqual(moves, [("obstacle_preview", True)])
+
+    def test_fading_totem_is_not_a_second_level_up_after_a_slow_read(self):
+        cards = (Card(1, "Magma Totem", "COMMON", False, .28, .54),
+                 Card(2, "Stormstrike", "RARE", True, .50, .54),
+                 Card(3, "Flame Shock", "COMMON", True, .72, .54))
+        menu = Observation("level_up", (), (), None, "00:56", False)
+        clock = [100.]
+
+        def screens():
+            yield menu
+            clock[0] += 1.6
+            yield replace(menu, cards=cards)
+            clock[0] += 1.3
+            yield replace(menu, cards=cards[:1])
+            clock[0] += 1.2
+            yield replace(menu, state="victory")
+
+        with tempfile.TemporaryDirectory() as root, patch.object(run.time, "monotonic", lambda: clock[0]), \
+                patch.object(run, "click_client", return_value=True) as click:
+            path, _ = self.run_frames(Path(root), [None]*4, screens(), picture=Mock(width=1000, height=800))
+            click.assert_called_once_with(1, 280, 432)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["totem_cards"]["offers"], 1)
+
     def test_weak_spell_offer_uses_visible_reroll_before_choosing(self):
         cards = (Card(1, "Earth Shock", "COMMON", True, .28, .54),
                  Card(2, "Lightning Bolt", "UNCOMMON", False, .50, .54),
@@ -269,6 +343,51 @@ class SoloRunTests(unittest.TestCase):
                                          "obstacle_clearance", "obstacle_reorient"])
                 self.assertEqual([e.get("reason") for e in events if e["kind"] == "obstacle_stall"], ["turns"])
                 self.assertFalse(any(e["kind"] == "navigation_mark" for e in events))
+
+    def test_approaching_pack_and_blocked_lane_turn_then_resume_across_all_zones(self):
+        playing = Observation("playing", (), (), 1., "04:18", False, gold=200, cache_cost=20)
+        alert = (TextLine("Gordunni Brute approaches!", .5, .347, .97),)
+        clear = BuildingEstimate()
+        for zone in ZONE_BOSSES:
+            for kind, side, turn in (("tree", "left", "D"), ("crate", "right", "A")):
+                with self.subTest(zone=zone, kind=kind), tempfile.TemporaryDirectory() as root:
+                    base = Reading(zone, "boss", 2, 1, 0, (-13, 0), (7, 0), (0, 0), 110,
+                                   9, (0, 5), .7, 65535, None, 1)
+                    frames = [replace(base, tick=1+i*5, position=(x, 0))
+                              for i, x in enumerate((0, 3, 3, 7))] + [None]
+                    blocked = BuildingEstimate(obstacle_turn=turn, wall_side=side, scenery=kind)
+                    obs = [playing, playing, replace(playing, state="victory", health=None)]
+                    path, _ = self.run_frames(Path(root), frames, obs, [1., 1., 1., None],
+                                              banners=[alert, (), ()],
+                                              buildings=[clear, blocked, clear, clear, clear])
+                    events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                    moves = [e for e in events if e.get("fast") and e.get("swarm")]
+                    self.assertEqual([e["action"] for e in moves], ["obstacle_preview", "attack_escape"])
+                    self.assertEqual((moves[0]["obstacle_turn"], moves[0]["scenery"]), (turn, kind))
+                    self.assertTrue(any(e.get("fast") and e.get("reason") == "reinforcements" for e in events))
+                    self.assertFalse(any(e["kind"] in ("cache_seek", "obstacle_stall") for e in events))
+
+    def test_pinned_in_a_pack_reorient_after_two_turns_and_move_on_first_clear_frame(self):
+        playing = Observation("playing", (), (), 1., "06:20", False)
+        banner = (TextLine("Gordunni Brute approaches!", .5, .347, .99),)
+        wall = BuildingEstimate(obstacle_turn="A", wall_side="right")
+        clear = BuildingEstimate()
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                base = Reading(zone, "guardian", 5, 0, 1, (48.25, -57.5), (2, 0), (0, 0), 191,
+                               9, (0, 0), .7, 65535, None, 233)
+                frames = [replace(base, tick=t, position=(x, 0))
+                          for t, x in ((233, 0), (243, 3), (250, 3), (2, 3), (8, 3))] + [None]
+                obs = [playing, replace(playing, state="victory", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs, [.77, .55, .4, .45, None],
+                                          banners=[banner, (), ()],
+                                          buildings=[clear, wall, wall, wall, clear, clear])
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                moves = [e for e in events if e.get("action") and e.get("fast")]
+                self.assertEqual([e["action"] for e in moves], ["obstacle_preview", "obstacle_preview",
+                                                               "obstacle_reorient", "attack_escape"])
+                self.assertEqual([e.get("reason") for e in events if e["kind"] == "obstacle_stall"], ["turns"])
+                self.assertFalse(any(e["kind"] in ("navigation_mark", "cache_seek") for e in events))
 
     def test_one_cache_while_replacement_prompt_flickers_until_play_resumes(self):
         playing = Observation("playing", (), (), 1., "06:05", False, gold=640, cache_cost=86)

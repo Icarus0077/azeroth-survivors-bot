@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from bot.vision import (Card, TextLine, Vision, choose_card, choose_treasure,
-                        hud_health_fraction, preferred_jewelry, totem_area_gain,
+                        hud_health_fraction, preferred_jewelry, spell_details, totem_area_gain,
                         totem_extra_targets)
 
 
@@ -202,6 +202,48 @@ class LevelUpTests(unittest.TestCase):
             obs = Vision().observe(Image.new("RGB", (1727, 1371)))
             self.assertEqual(totem_extra_targets(obs.cards[0], obs.lines), 1)
             self.assertEqual(totem_area_gain(obs.cards[0], obs.lines), 12)
+
+    def test_feralas_double_bonus_recovers_cooldown_without_duplicating_duration(self):
+        with patch("bot.vision.RapidOCR") as engine:
+            engine.return_value.side_effect = [
+                self.ocr_result(("LEVEL UP", 647, 310), ("LEGENDARY", 648, 533),
+                                ("Searing Totem", 648, 555), ("Rank 2 » 3", 648, 576),
+                                ("+60% duration", 648, 613), ("- ovwn", 648, 635),
+                                ("COMMON", 928, 544), ("Magma Totem", 928, 565),
+                                ("-7% cooldown", 928, 619)),
+                self.ocr_result(("+60% duration", 159, 38), ("-19% cooldown", 159, 68)),
+            ]
+            obs = Vision().observe(Image.new("RGB", (1727, 1371)))
+            chosen = choose_card(obs.cards, 1, self.full_build, obs.lines, 241)
+            self.assertEqual(chosen.name, "Searing Totem")
+            fields = spell_details(chosen, obs.lines)
+            self.assertEqual(fields["rank_before"], 2)
+            self.assertEqual(fields["totem_cooldown_gain"], 19)
+            self.assertEqual(fields["totem_duration_gain"], 60)
+
+    def test_upgrade_underlevelled_totems_when_healthy_but_keep_healing_cooldowns(self):
+        heal = Card(1, "Healing Wave", "UNCOMMON", False, .28, .54)
+        for spell in ("Magma Totem", "Searing Totem"):
+            totem = Card(2, spell, "COMMON", False, .72, .54)
+            for rank, gain in ((3, "+34% damage"), (4, "+15% duration"), (6, "+25% damage"),
+                               (8, "+1 targets"), (8, "+22% area"), (9, "-13% cooldown")):
+                with self.subTest(spell=spell, rank=rank, gain=gain):
+                    bonus = TextLine(f"Rank 1 » 2 {gain}", .72, .61, 1)
+                    for hp, heal_rank, effect, expected in ((.95, rank, "+4% healing", totem),
+                                                          (.89, rank, "+4% healing", heal),
+                                                          (1., 2, "+4% healing", heal),
+                                                          (1., rank, "-9% cooldown", heal),
+                                                          (None, rank, "+4% healing", heal)):
+                        lines = (bonus, TextLine(f"Rank {heal_rank} {effect}", .28, .61, 1))
+                        self.assertEqual(choose_card((heal, totem), hp, self.full_build, lines), expected)
+
+    def test_early_magma_rank_over_an_extra_stormstrike_target(self):
+        magma = Card(1, "Magma Totem", "COMMON", False, .28, .54)
+        storm = Card(2, "Stormstrike", "UNCOMMON", False, .72, .54)
+        lines = (TextLine("Rank 2 » 3 +17% damage", .28, .61, 1),
+                 TextLine("Rank 1 » 2 +1 targets", .72, .61, 1))
+        self.assertEqual(choose_card((magma, storm), .83, self.full_build, lines, 202), magma)
+        self.assertEqual(spell_details(magma, lines)["totem_damage_gain"], 17)
 
     def test_totem_area_uses_actual_gain_after_targets_and_before_cooldown(self):
         for first, second in (("Magma Totem", "Searing Totem"), ("Searing Totem", "Magma Totem")):

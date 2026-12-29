@@ -66,7 +66,7 @@ Het spel opent de kist bij contact. De bot kiest dan de upgrade en wacht op de n
 
 ### Spreuken en uitrusting
 
-Bij nieuwe spreuken is de volgorde **Healing Wave → Magma Totem → Frost Shock → Searing Totem**. De bot geeft kortere cooldowns voor Healing Wave en extra genezing ook op hoge rang voorrang. Onder 90% gezondheid kiest hij Healing Wave ook als de bonus op de kaart onleesbaar is. Lightning Bolt wordt overgeslagen zodra een van deze vier spreuken op dezelfde level-up beschikbaar is, ook als Lightning Bolt Legendary is.
+Bij nieuwe spreuken is de volgorde **Healing Wave → Magma Totem → Frost Shock → Searing Totem**. Verkortingen van de cooldown van Healing Wave krijgen voorrang op totemupgrades. Onder 90% gezondheid kiest de bot bij upgrades Healing Wave ook als de bonus op de kaart onleesbaar is. Vanaf Healing Wave rang 3 geeft hij bij minstens 90% gezondheid de voorkeur aan extra doelwitten, meer area of kortere cooldowns voor totems boven een gewone verhoging van de genezing. Ook de schade of duur van een totem met een lagere rang dan Healing Wave krijgt dan voorrang. De bot slaat Lightning Bolt over zodra een van de vier voorkeursvaardigheden op dezelfde level-up beschikbaar is.
 
 Voor ringen zoekt de bot Master Dragonslayer's Ring en Quick Strike Ring. Blooddrinker's Band is de vervanger totdat Quick Strike beschikbaar is. Voor trinkets kiest hij Blackhand's Breadth en daarna Star of Mystaria of Talisman of Ephemeral Power. Voor het amulet kiest hij Amulet of the Ancients (de Magma Totem-Legendary) of The Eye of Hakkar. De genoemde schatten gaan vóór andere Legendary-aanbiedingen. De bot herkent ook de verkorte namen die OCR op kaarten leest.
 
@@ -74,9 +74,11 @@ Het spel plaatst Magma Totem en Searing Totem automatisch. De doelen in `artifac
 
 De schatting combineert wijzigingen in het aantal actieve totems met het opnieuw starten van cooldowns. `summary.json` bevat het geschatte totaal en de gemiddelde afstand tussen waargenomen plaatsingen. Gelijktijdige en gemiste plaatsingen kunnen de meting beïnvloeden. Zonder metingen staat er `null`.
 
-Na genezing en het leren van de voorkeursvaardigheden kiest de bot bij Magma Totem en Searing Totem eerst de kaart die de meeste extra doelwitten geeft. Zo wint +2 van +1, ook als de andere kaart Legendary is. Bij evenveel extra doelwitten, ook nul, kiest hij de grootste toename van het werkingsgebied (**area**). Daarna gaat de grootste verkorting van de cooldown voor. Deze volgorde geldt vanaf de eerste level-up in alle 13 zones.
+Bij Magma Totem en Searing Totem kiest de bot eerst de kaart die de meeste extra doelwitten geeft. Zo wint +2 van +1, ook als de andere kaart Legendary is. Bij evenveel extra doelwitten, ook nul, kiest hij de grootste toename van het werkingsgebied (**area**). Daarna vergelijkt hij de verkorting van de cooldown, de toename van de duur en de extra schade. Deze volgorde geldt vanaf de eerste level-up in alle 13 zones.
 
-In `events.jsonl` vermeldt elke `card`-regel de spelklok en de gekozen kaart. Vergelijk `totem_extra_targets` en `totem_area_gain` van de keuze met dezelfde velden per aangeboden kaart in `choices`. De winst in area staat in procentpunten. Bij een herkende totemkaart verwijst `offer_frame` naar het lokale spelbeeld waarop de bot de keuze baseerde. Dat geldt ook als Healing Wave voorgaat. `click_sent` bevestigt alleen dat de bot de klik verstuurde. Controleer de volgende kaart van dezelfde spreuk om te zien of de rang is gestegen.
+In `events.jsonl` vermeldt elke `card`-regel de spelklok en de gekozen kaart. Vergelijk de totembonussen van die keuze met de opties in `choices`. De log vermeldt de extra doelwitten en de winst in area, cooldown, duur en schade in procentpunten. Bij een herkende totemkaart verwijst `offer_frame` naar het lokale spelbeeld waarop de bot de keuze baseerde. Dat geldt ook als Healing Wave voorgaat.
+
+Het runverslag vermeldt onder `totem_cards` de waargenomen aanbiedingen, de verstuurde klikken per totem en de tijd van de eerste upgradeklik. `distinct_ranks_clicked` telt een herhaalde klik op dezelfde rang maar één keer en bevat alleen leesbare rangen van vóór de upgrade. Controleer `highest_rank_shown` voor de hoogste rang die op een kaart van die spreuk is waargenomen. Na de laatste klik kan een volgende kaart uitblijven.
 
 ### Eén tegenstander tegelijk
 
@@ -118,11 +120,17 @@ Bij een groepsmelding zoals `A pack hunts you!` midden in beeld of een nieuw ges
 
 Bij een verlies van minstens 8 procentpunt gezondheid binnen twee seconden vlucht hij minstens vier seconden. Meerdere kleine treffers tellen samen. Onder 88% gezondheid trekt hij zich terug tot minstens 95%. Bij 55% of minder of de melding `refuses to fall` houdt hij minstens zes seconden afstand, ook na een snelle genezing. De bot onderbreekt het zoeken naar kisten en houdt dezelfde elite of baas als doel. In `events.jsonl` staan de meldingen als `escape_warning`, `melee_warning` en `health_warning`.
 
-Bij lage gezondheid kan de bot met ZoneGuide tot drie keer snel achter elkaar uitwijken. Hij controleert na een draai om een obstakel meteen of de weg vrij is. Voor elke volgende snelle stap moet de gezondheidsbalk zichtbaar zijn en moet ZoneGuide een nieuwe meting doorgeven. Na een nederlaag bewaart de bot lokaal maximaal vier beelden van gevaarlijke momenten in de laatste acht seconden als `danger-*.png`.
+Bij lage gezondheid kan de bot met ZoneGuide drie keer snel achter elkaar uitwijken. Bij een groepsaanval kan hij na een draai op het vierde beeld meteen door een vrije opening lopen. Voor elke volgende snelle stap moet de gezondheidsbalk zichtbaar zijn en moet ZoneGuide een nieuwe meting doorgeven. Na een nederlaag bewaart de bot lokaal maximaal vier beelden van gevaarlijke momenten in de laatste acht seconden als `danger-*.png`.
 
 Bij een groepsmelding zoals `Swarm surrounds you!` of een plotselinge nadering van een baas kan de bot ook met volle gezondheid snel na elkaar uitwijken. Hij leest eerst de twee meldingsregels in het midden van het scherm en vergelijkt de vrije ruimte links, voor en rechts. Een fel spreukeffect alleen is onvoldoende om een groepsaanval te melden. Hij houdt hetzelfde gevechtsdoel vast en probeert schuin langs de groep te lopen. De log vermeldt `swarm` bij een groepsaanval en `rush` bij een vermoeden van een snelle aanval van een baas.
 
 Bij een groepsaanval blijft vluchten minstens zes seconden belangrijker dan een kist of een terugkeer naar de totems. De bot zoekt ook een doorgang tussen vijanden en een pilaar of muur. Staan er aan beide kanten vijanden, dan geeft hij de voorkeur aan een vrij pad door het midden. Met ZoneGuide onthoudt hij kort de richting op de kaart om rondjes te voorkomen. Hij controleert die richting bij elk beeld opnieuw. In `events.jsonl` toont `wall_side` aan welke kant de bot een obstakel zag. Vergelijk `obstacle_turn` en de volgende posities om te controleren of de draai hielp.
+
+In alle zones controleert de bot ook de vorm van smalle boomstammen en lage kratten. In het logboek staat bij `scenery` de vermoedelijke vorm. Bij een aankondiging van versterkingen wijkt de bot al vier seconden uit. Twee kleinere vijandnamen op verschillende plekken kunnen de groepsvlucht ook starten voordat de Shaman schade oploopt. De herkenning kan obstakels missen als vijanden of spreuken het zicht blokkeren.
+
+Bij een groepsaanval grijpt de bot in na twee draaien op dezelfde plek als hij minstens één keer om een obstakel draaide. Hij houdt zijn doel geselecteerd. Bij het bepalen van de vluchtroute negeert hij een verre tegenstander als deze na twee stappen nog steeds buiten gevechtsafstand zou liggen. Zo blijft de route naar binnen beschikbaar.
+
+Bij snelle schade naast een vijand of tijdens een achtervolging door een Longtooth Runner kan de bot al voor de tweede zichtbare vijandnaam een uitweg kiezen. Na een kaartkeuze controleert hij bij gevaar de gezondheidsbalk, de kijkrichting en de nieuwe meting van ZoneGuide. Zodra het spel hervat kan hij direct verder vluchten. Zo'n snelle stap is te herkennen aan `after_choice` in het logboek.
 
 De herkenning is afgestemd op het zichtbare spelvenster in Arathi Basin. Een andere schermindeling, gevechtseffecten, andere gevels of een uitgang zonder zichtbaar gras kunnen de herkenning verstoren. Met `.venv\Scripts\python.exe -m unittest discover -s tests` kun je de tests uitvoeren zonder het spel te bedienen.
 
@@ -140,7 +148,7 @@ Arathi Basin is de eerste proefzone. Een eerdere run bereikte 16:06 en versloeg 
 
 De volgende poging eindigde na 04:02 door War Stomp. De bot koos tijdens die run onder meer +18% area voor Magma Totem en +15% duration voor Searing Totem. De Armory-controle vond geen upgrades. Er was geen bevestigde waterinloop in die poging, dus het zelfstandig verlaten van de rivier is alleen met opgeslagen beelden en tests gecontroleerd. De voorrang voor Healing Wave op de laatste vrije plek en het filter voor felle gevechtseffecten zijn na afloop toegevoegd.
 
-Een overwinning is nog niet aangetoond. De andere zones vragen afzonderlijke praktijktests. Heroic en de Windows-app zijn voor later. De eerste achtergrondproef in Arathi Basin is na 01:11 afgebroken om een fout in de gezondheidsmeting te herstellen. In de tweede proef liep de spelklok van 02:12 naar 02:18 terwijl Verkenner voor Brave stond. Een volledige achtergrondrun moet nog worden getest.
+Een overwinning is nog niet aangetoond. De andere zones vragen afzonderlijke praktijktests. Heroic en de Windows-app zijn voor later. De eerste achtergrondproef in Arathi Basin is na 01:11 afgebroken om een fout in de gezondheidsmeting te herstellen. In de tweede proef liep de spelklok van 02:12 naar 02:18 terwijl Verkenner voor Brave stond. Inmiddels zijn in Feralas volledige achtergrondproeven uitgevoerd, inclusief de uitrustingscontrole.
 
 De tweede achtergrondproef eindigde na 06:58. De Armory-stap vond toen door zachte badge-randen maar zeven van de tien uitgeruste vakken. De detectie is daarna met screenshots uit beide Brave-profielen gecorrigeerd en herkent nu alle tien vakken; een volgende run moet het automatisch equippen opnieuw bevestigen.
 
