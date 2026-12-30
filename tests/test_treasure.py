@@ -120,14 +120,12 @@ class TreasureTests(unittest.TestCase):
 
 class LevelUpTests(unittest.TestCase):
     full_build = {"magma totem", "healing wave", "frost shock", "searing totem"}
-    cards = (Card(1, "Magma Totem", "COMMON", False, .28, .54),
-             Card(2, "Healing Wave", "UNCOMMON", False, .50, .54),
-             Card(3, "Chain Lightning", "COMMON", False, .72, .54))
 
-    def pick(self, area, cooldown, healing=""):
-        lines = (TextLine(area, .28, .61, 1), TextLine(healing, .50, .61, 1),
-                 TextLine(cooldown, .72, .61, 1))
-        return choose_card(self.cards, .90, self.full_build, lines).name
+    def pick(self, first, second, totem="Searing Totem"):
+        cards = (Card(1, totem, "COMMON", False, .28, .54),
+                 Card(2, "Chain Lightning", "COMMON", False, .72, .54))
+        lines = (TextLine(first, .28, .61, 1), TextLine(second, .72, .61, 1))
+        return choose_card(cards, .90, self.full_build, lines).name
 
     @staticmethod
     def ocr_result(*texts):
@@ -166,15 +164,13 @@ class LevelUpTests(unittest.TestCase):
                 ]
                 obs = Vision().observe(Image.new("RGB", (1727, 1371)))
                 self.assertEqual(totem_extra_targets(obs.cards[0], obs.lines), expected)
-                self.assertEqual(choose_card(obs.cards, 1., self.full_build, obs.lines),
-                                 obs.cards[0] if expected else obs.cards[1])
+                self.assertEqual(choose_card(obs.cards, 1., self.full_build, obs.lines), obs.cards[1])
                 self.assertEqual(engine.return_value.call_count, 2)
 
     def test_prefers_area_on_magma_totem(self):
-        self.assertEqual(self.pick("+33% area", "-5% cooldown"), "Magma Totem")
-        self.assertEqual(self.pick("+12% area", "-13% cooldown"), "Magma Totem")
-        self.assertEqual(self.pick("+10% area", "+60% damage"), "Magma Totem")
-        self.assertEqual(self.pick("+18% area", "+1 targets"), "Magma Totem")
+        for area, other in (("+33% area", "-5% cooldown"), ("+12% area", "-13% cooldown"),
+                            ("+10% area", "+60% damage"), ("+18% area", "+1 targets")):
+            self.assertEqual(self.pick(area, other, "Magma Totem"), "Magma Totem")
 
     def test_area_retry_requires_visible_increase_on_totem_card(self):
         for retry, expected in (("+12% area", 12), ("12% area", 0), ("-12% area", 0)):
@@ -188,8 +184,7 @@ class LevelUpTests(unittest.TestCase):
                 ]
                 obs = Vision().observe(Image.new("RGB", (1727, 1371)))
                 self.assertEqual(totem_area_gain(obs.cards[0], obs.lines), expected)
-                self.assertEqual(choose_card(obs.cards, 1., self.full_build, obs.lines),
-                                 obs.cards[0] if expected else obs.cards[1])
+                self.assertEqual(choose_card(obs.cards, 1., self.full_build, obs.lines), obs.cards[0])
 
     def test_area_retry_does_not_count_an_existing_extra_target_twice(self):
         with patch("bot.vision.RapidOCR") as engine:
@@ -215,8 +210,8 @@ class LevelUpTests(unittest.TestCase):
             ]
             obs = Vision().observe(Image.new("RGB", (1727, 1371)))
             chosen = choose_card(obs.cards, 1, self.full_build, obs.lines, 241)
-            self.assertEqual(chosen.name, "Searing Totem")
-            fields = spell_details(chosen, obs.lines)
+            self.assertEqual(chosen.name, "Magma Totem")
+            fields = spell_details(obs.cards[0], obs.lines)
             self.assertEqual(fields["rank_before"], 2)
             self.assertEqual(fields["totem_cooldown_gain"], 19)
             self.assertEqual(fields["totem_duration_gain"], 60)
@@ -238,26 +233,27 @@ class LevelUpTests(unittest.TestCase):
             self.assertEqual(spell_details(chosen, obs.lines)["totem_cooldown_gain"], 7)
             self.assertTrue(np.all(engine.return_value.call_args.args[0][0, 0] == [12, 16, 20]))
 
-    def test_magma_catches_up_to_rank_five_without_losing_targets_area_or_healing(self):
+    def test_magma_beats_searing_at_every_rank_regardless_of_bonus(self):
         magma = Card(1, "Magma Totem", "COMMON", False, .28, .54)
         searing = Card(2, "Searing Totem", "EPIC", False, .72, .54)
-        for earlier, later, expected in (
-                ("Rank 4 » 5 -7% cooldown", "Rank 5 » 6 -11% cooldown", magma),
-                ("Rank 3 » 4 +18% damage", "Rank 3 » 4 +25% duration", magma),
-                ("Rank 5 » 6 -7% cooldown", "Rank 6 » 7 -11% cooldown", searing),
-                ("Rank 4 » 5 -7% cooldown", "Rank 2 » 3 -11% cooldown", searing),
-                ("Rank 3 » 4 +18% damage", "Rank 4 » 5 -6% cooldown", searing),
-                ("Rank 3 » 4 -7% cooldown", "Rank 4 » 5 +12% area", searing),
-                ("Rank 3 » 4 +18% area", "Rank 4 » 5 +1 target", searing)):
+        for earlier, later in (
+                ("Rank 4 » 5 -7% cooldown", "Rank 5 » 6 -11% cooldown"),
+                ("Rank 3 » 4 +18% damage", "Rank 3 » 4 +25% duration"),
+                ("Rank 5 » 6 -7% cooldown", "Rank 6 » 7 -11% cooldown"),
+                ("Rank 4 » 5 -7% cooldown", "Rank 2 » 3 -11% cooldown"),
+                ("Rank 3 » 4 +18% damage", "Rank 4 » 5 -6% cooldown"),
+                ("Rank 3 » 4 -7% cooldown", "Rank 4 » 5 +12% area"),
+                ("Rank 3 » 4 +18% area", "Rank 4 » 5 +1 target"),
+                ("Rank 9 » 10", "Rank 2 » 3 +2 targets")):
             with self.subTest(magma=earlier, searing=later):
                 lines = (TextLine(earlier, .28, .61, 1), TextLine(later, .72, .61, 1))
                 for order in ((magma, searing), (searing, magma)):
-                    self.assertEqual(choose_card(order, .8, self.full_build, lines, 301), expected)
-                heal = self.cards[1]
+                    self.assertEqual(choose_card(order, .8, self.full_build, lines, 301), magma)
+                heal = Card(3, "Healing Wave", "UNCOMMON", False, .50, .54)
                 heal_lines = lines + (TextLine("Rank 4 » 5 -14% cooldown", .5, .61, 1),)
                 self.assertEqual(choose_card((magma, heal, searing), 1., self.full_build, heal_lines), heal)
 
-    def test_upgrade_underlevelled_totems_when_healthy_but_keep_healing_cooldowns(self):
+    def test_healing_stays_first_even_at_full_health_with_underlevelled_totems(self):
         heal = Card(1, "Healing Wave", "UNCOMMON", False, .28, .54)
         for spell in ("Magma Totem", "Searing Totem"):
             totem = Card(2, spell, "COMMON", False, .72, .54)
@@ -265,13 +261,13 @@ class LevelUpTests(unittest.TestCase):
                                (8, "+1 targets"), (8, "+22% area"), (9, "-13% cooldown")):
                 with self.subTest(spell=spell, rank=rank, gain=gain):
                     bonus = TextLine(f"Rank 1 » 2 {gain}", .72, .61, 1)
-                    for hp, heal_rank, effect, expected in ((.95, rank, "+4% healing", totem),
-                                                          (.89, rank, "+4% healing", heal),
-                                                          (1., 2, "+4% healing", heal),
-                                                          (1., rank, "-9% cooldown", heal),
-                                                          (None, rank, "+4% healing", heal)):
+                    for hp, heal_rank, effect in ((.95, rank, "+4% healing"),
+                                                  (.89, rank, "+4% healing"),
+                                                  (1., 2, "+4% healing"),
+                                                  (1., rank, "-9% cooldown"),
+                                                  (None, rank, "+4% healing")):
                         lines = (bonus, TextLine(f"Rank {heal_rank} {effect}", .28, .61, 1))
-                        self.assertEqual(choose_card((heal, totem), hp, self.full_build, lines), expected)
+                        self.assertEqual(choose_card((heal, totem), hp, self.full_build, lines), heal)
 
     def test_early_magma_rank_over_an_extra_stormstrike_target(self):
         magma = Card(1, "Magma Totem", "COMMON", False, .28, .54)
@@ -282,9 +278,9 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(spell_details(magma, lines)["totem_damage_gain"], 17)
 
     def test_totem_area_uses_actual_gain_after_targets_and_before_cooldown(self):
-        for first, second in (("Magma Totem", "Searing Totem"), ("Searing Totem", "Magma Totem")):
-            cards = (Card(1, first, "COMMON", False, .28, .54),
-                     Card(2, second, "LEGENDARY", False, .50, .54),
+        for spell in ("Magma Totem", "Searing Totem"):
+            cards = (Card(1, spell, "COMMON", False, .28, .54),
+                     Card(2, spell, "LEGENDARY", False, .50, .54),
                      Card(3, "Frost Shock", "LEGENDARY", False, .72, .54))
             for left, right, expected in (
                 ("+12% area", "-23% cooldown", 1),
@@ -298,35 +294,35 @@ class LevelUpTests(unittest.TestCase):
             ):
                 lines = (TextLine(left, .28, .61, 1), TextLine(right, .50, .61, 1),
                          TextLine("+90% area", .72, .61, 1))
-                with self.subTest(first=first, left=left, right=right):
+                with self.subTest(spell=spell, left=left, right=right):
                     self.assertEqual(totem_area_gain(cards[2], lines), 0)
                     for seconds in (20, 900):
                         self.assertEqual(choose_card(cards, 1., self.full_build, lines, seconds,
                                                      needs_totems=True).number, expected)
 
     def test_requested_spell_order_without_special_modifiers(self):
+        expected = ("Healing Wave", "Magma Totem", "Frost Shock", "Searing Totem")
         cards = tuple(Card(i, name, "COMMON", False, .2 + i * .15, .54) for i, name in
-                      enumerate(("Magma Totem", "Healing Wave", "Frost Shock", "Searing Totem"), 1))
-        expected = ("Magma Totem", "Healing Wave", "Frost Shock", "Searing Totem")
+                      enumerate(expected, 1))
         for offset, name in enumerate(expected):
-            self.assertEqual(choose_card(cards[offset:], 1,
+            self.assertEqual(choose_card(cards[offset:][::-1], 1,
                                          {spell.lower() for spell in expected}, ()).name, name)
 
     def test_prefers_faster_chain_lightning(self):
         self.assertEqual(self.pick("+12% damage", "-13% cooldown"), "Chain Lightning")
 
     def test_totem_duration_is_an_upgrade_but_base_duration_is_not(self):
-        self.assertEqual(self.pick("+ 22% duration", "-5% cooldown"), "Magma Totem")
+        self.assertEqual(self.pick("+ 22% duration", "-5% cooldown"), "Searing Totem")
         self.assertEqual(self.pick("Lasts for 21 sec.", "-5% cooldown"), self.pick("", "-5% cooldown"))
-        self.assertEqual(self.pick("-15% duration", "-7% cooldown", healing=""), "Chain Lightning")
+        self.assertEqual(self.pick("-15% duration", "-7% cooldown"), "Chain Lightning")
 
     def test_duration_and_cooldown_stack_on_one_card(self):
-        self.assertEqual(self.pick("+15% duration -7% cooldown", "-10% cooldown"), "Magma Totem")
+        self.assertEqual(self.pick("+15% duration -7% cooldown", "-10% cooldown"), "Searing Totem")
 
     def test_extra_target_beats_moderate_duration_or_damage(self):
         self.assertEqual(self.pick("+18% duration", "+1 targets"), "Chain Lightning")
         self.assertEqual(self.pick("+34% damage", "+ 1 target"), "Chain Lightning")
-        self.assertEqual(self.pick("+18% area", "strikes 2 targets"), "Magma Totem")
+        self.assertEqual(self.pick("+18% area", "strikes 2 targets"), "Searing Totem")
 
     def test_extra_target_applies_to_totems(self):
         totem = Card(1, "Searing Totem", "COMMON", False, .28, .54)
@@ -336,25 +332,25 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((totem, chain), .9, set(), lines), totem)
 
     def test_totem_targets_beat_cooldown_and_legendary_damage_throughout_run(self):
-        for first, second in (("Magma Totem", "Searing Totem"), ("Searing Totem", "Magma Totem")):
-            cards = (Card(1, first, "COMMON", False, .28, .54),
-                     Card(2, second, "EPIC", False, .50, .54),
+        for spell in ("Magma Totem", "Searing Totem"):
+            cards = (Card(1, spell, "COMMON", False, .28, .54),
+                     Card(2, spell, "EPIC", False, .50, .54),
                      Card(3, "Frost Shock", "LEGENDARY", False, .72, .54))
             lines = (TextLine("+ 1 Target", .28, .61, 1),
                      TextLine("-18% cooldown", .50, .61, 1),
                      TextLine("+55% damage", .72, .61, 1))
-            for time, known, behind in ((20, {first.lower()}, False), (900, self.full_build, True)):
-                with self.subTest(totem=first, time=time):
+            for time, known, behind in ((20, {spell.lower()}, False), (900, self.full_build, True)):
+                with self.subTest(totem=spell, time=time):
                     self.assertEqual(choose_card(cards, 1., known, lines, time, behind), cards[0])
 
     def test_largest_target_gain_wins_then_shorter_cooldown(self):
-        magma = Card(1, "Magma Totem", "LEGENDARY", False, .28, .54)
-        searing = Card(2, "Searing Totem", "COMMON", False, .72, .54)
+        first = Card(1, "Magma Totem", "LEGENDARY", False, .28, .54)
+        second = Card(2, "Magma Totem", "COMMON", False, .72, .54)
         for left, right in (("+1 target -8% cooldown", "+2 additional targets"),
                             ("+3 targets", "+4 extra targets"),
                             ("+1 targets", "+1 target -4% cooldown")):
             lines = (TextLine(left, .28, .61, 1), TextLine(right, .72, .61, 1))
-            self.assertEqual(choose_card((magma, searing), 1., self.full_build, lines), searing)
+            self.assertEqual(choose_card((first, second), 1., self.full_build, lines), second)
 
     def test_healing_and_missing_preferred_spells_stay_ahead_of_target_upgrades(self):
         totem = Card(1, "Searing Totem", "LEGENDARY", False, .28, .54)
@@ -384,15 +380,28 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((magma, healing), .1, set()), healing)
         self.assertEqual(choose_card((magma, healing), .4, set()), healing)
 
-    def test_learns_frost_before_more_healing_ranks_unless_in_immediate_danger(self):
+    def test_healing_upgrade_before_new_frost_at_every_health(self):
         heal = Card(1, "Healing Wave", "UNCOMMON", False, .28, .54)
         frost = Card(2, "Frost Shock", "COMMON", True, .72, .54)
         lines = (TextLine("Rank 7 » 8 +4% healing", .28, .61, 1),)
         known = {"magma totem", "healing wave", "searing totem"}
-        self.assertEqual(choose_card((heal, frost), 1., known, lines), frost)
+        self.assertEqual(choose_card((heal, frost), 1., known, lines), heal)
         self.assertEqual(choose_card((heal, frost), .31, known, lines), heal)
         faster = (TextLine("Rank 7 » 8 -6% cooldown", .28, .61, 1),)
         self.assertEqual(choose_card((heal, frost), .50, known, faster), heal)
+
+    def test_top_two_override_new_spells_and_stale_known_spells(self):
+        heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
+        frost = Card(2, "Frost Shock", "LEGENDARY", True, .50, .54)
+        for new in (False, True):
+            magma = Card(3, "Magma Totem", "COMMON", new, .72, .54)
+            for hp in (None, .1, 1.):
+                for known in (set(), self.full_build):
+                    with self.subTest(new=new, hp=hp, known=known):
+                        self.assertEqual(choose_card((frost, magma, heal), hp, known), heal)
+                        self.assertEqual(choose_card((frost, magma), hp, known), magma)
+        searing = Card(3, "Searing Totem", "COMMON", False, .72, .54)
+        self.assertEqual(choose_card((searing, frost), 1., self.full_build), frost)
 
     def test_incomplete_build_preserves_slots_and_ignores_rarity(self):
         new_legendary = Card(1, "Flame Shock", "LEGENDARY", True, .28, .54)
@@ -441,11 +450,11 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(choose_card((heal, magma), .02, {"healing wave"}, lines), heal)
         self.assertEqual(choose_card((heal, magma), .9, {"healing wave"}, lines), heal)
 
-    def test_low_health_prioritizes_healing_rank_over_legendary_attack(self):
+    def test_healing_rank_over_legendary_attack_even_without_readable_bonus(self):
         heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)
         attack = Card(2, "Frost Shock", "LEGENDARY", False, .72, .54)
         self.assertEqual(choose_card((heal, attack), .4, self.full_build), heal)
-        self.assertEqual(choose_card((heal, attack), .9, self.full_build), attack)
+        self.assertEqual(choose_card((heal, attack), .9, self.full_build), heal)
 
     def test_low_health_keeps_healing_priority_with_incomplete_build(self):
         heal = Card(1, "Healing Wave", "COMMON", False, .28, .54)

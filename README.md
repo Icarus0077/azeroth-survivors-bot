@@ -48,8 +48,7 @@ Als de bot na een resultaat de Armory niet kon bijwerken, kun je de uitrustingss
 
 De bot leest screenshots van het speltabblad met OCR op 75% van de schermgrootte. In de achtergrondmodus gaan toets- en muisacties via de lokale Brave-debugverbinding naar dat tabblad, zonder Windows-focus over te nemen. De groene balk bij het portret bepaalt de gezondheid; het paarse getal onderaan is ervaring.
 
-Bij level-ups leert de bot eerst de ontbrekende voorkeursspreuken. Tot die vier compleet zijn telt de zeldzaamheidsbonus niet mee. De bot kiest extra doelen, kortere cooldowns, meer bereik en langere duur. Ook bonussen voor schade, genezing, gezondheid en critical strike tellen mee. Hij vergelijkt bij upgrades de oude en de nieuwe waarde. Zo levert −15% naar −24% cooldowns 9 procentpunten winst op.
-Een nog ontbrekende Frost Shock krijgt voorrang op een volgende Healing Wave-rang wanneer de gezondheid voldoende hoog is. Bij direct levensgevaar blijft Healing Wave voorrang houden.
+Bij elke level-up kiest de bot **eerst Healing Wave en daarna Magma Totem**. Dit geldt ook voor upgrades, bij volle gezondheid en bij een zeldzamere kaart voor een andere spreuk. Voor het vergelijken van bonussen kijkt hij naar de winst per kaart. Zo levert −15% naar −24% cooldowns 9 procentpunten winst op.
 
 Bij een zwak aanbod kan de bot tijdens een run maximaal drie keer **Reroll** gebruiken. Hij leest de zichtbare teller op het keuzescherm, bewaart minstens één kans voor een item en rolt een scherm hoogstens eenmaal opnieuw. Een aangeboden Healing Wave, andere voorkeursvaardigheid of gewenst sieraad houdt voorrang. Na de klik wacht hij op de nieuwe kaarten voordat hij er een kiest.
 Een Common of Uncommon sieraad dat in dezelfde run al is gekozen, verdringt geen nieuw nuttig item alleen vanwege de voorkeursnaam.
@@ -66,7 +65,7 @@ Het spel opent de kist bij contact. De bot kiest dan de upgrade en wacht op de n
 
 ### Spreuken en uitrusting
 
-Bij nieuwe spreuken is de volgorde **Healing Wave → Magma Totem → Frost Shock → Searing Totem**. Verkortingen van de cooldown van Healing Wave krijgen voorrang op totemupgrades. Onder 90% gezondheid kiest de bot bij upgrades Healing Wave ook als de bonus op de kaart onleesbaar is. Vanaf Healing Wave rang 3 geeft hij bij minstens 90% gezondheid de voorkeur aan extra doelwitten, meer area of kortere cooldowns voor totems boven een gewone verhoging van de genezing. Ook de schade of duur van een totem met een lagere rang dan Healing Wave krijgt dan voorrang. De bot slaat Lightning Bolt over zodra een van de vier voorkeursvaardigheden op dezelfde level-up beschikbaar is.
+Bij meerdere kaarten voor Healing Wave kiest de bot de grootste verkorting van de cooldown. Ontbreekt Healing Wave, dan kiest hij Magma Totem op elke rang. Dit gaat ook voor een nieuwe Frost Shock en extra doelwitten voor Searing Totem. Als beide ontbreken, leert hij bij voorkeur Frost Shock en daarna Searing Totem. De bot slaat Lightning Bolt over zodra een van de vier voorkeursvaardigheden beschikbaar is.
 
 Voor ringen zoekt de bot Master Dragonslayer's Ring en Quick Strike Ring. Blooddrinker's Band is de vervanger totdat Quick Strike beschikbaar is. Voor trinkets kiest hij Blackhand's Breadth en daarna Star of Mystaria of Talisman of Ephemeral Power. Voor het amulet kiest hij Amulet of the Ancients (de Magma Totem-Legendary) of The Eye of Hakkar. De genoemde schatten gaan vóór andere Legendary-aanbiedingen. De bot herkent ook de verkorte namen die OCR op kaarten leest.
 
@@ -74,7 +73,7 @@ Het spel plaatst Magma Totem en Searing Totem automatisch. De doelen in `artifac
 
 De schatting combineert wijzigingen in het aantal actieve totems met het opnieuw starten van cooldowns. `summary.json` bevat het geschatte totaal en de gemiddelde afstand tussen waargenomen plaatsingen. Gelijktijdige en gemiste plaatsingen kunnen de meting beïnvloeden. Zonder metingen staat er `null`.
 
-Bij Magma Totem en Searing Totem kiest de bot eerst de meeste extra doelwitten en daarna de grootste toename van het werkingsgebied (**area**). Bij gelijke bonussen gaat een kaart met kortere cooldown voor. Verkorten beide kaarten de cooldown of doet geen van beide dat, dan geeft hij Magma tot rang 5 voorrang zolang Searing minstens dezelfde rang heeft. In andere gevallen vergelijkt hij de verkorting van de cooldown, de extra duur en de extra schade. Bij een onleesbare bonus op een totemkaart met rang probeert hij de oorspronkelijke kleuren opnieuw.
+Bij meerdere kaarten voor dezelfde totem kiest de bot eerst de meeste extra doelwitten en daarna de grootste toename van het werkingsgebied (**area**). Bij gelijke bonussen vergelijkt hij achtereenvolgens de verkorting van de cooldown, de extra duur en de extra schade. Bij een onleesbare bonus op een totemkaart met rang probeert hij de oorspronkelijke kleuren opnieuw.
 
 In `events.jsonl` vermeldt elke `card`-regel de spelklok en de gekozen kaart. Vergelijk de totembonussen van die keuze met de opties in `choices`. De log vermeldt de extra doelwitten en de winst in area, cooldown, duur en schade in procentpunten. Bij een herkende totemkaart verwijst `offer_frame` naar het lokale spelbeeld waarop de bot de keuze baseerde. Dat geldt ook als Healing Wave voorgaat.
 

@@ -72,6 +72,23 @@ class BotMemoryTests(unittest.TestCase):
             else:
                 self.assertEqual(goals["totem_targets"], value)
 
+    def test_strict_spell_order_replaces_only_previous_defaults_on_reload(self):
+        old = {"version": 1, "areas": {}, "runs": [{"run": "earlier"}], "user_goals": {
+            "spell_priority": "Geef Healing Wave en een kortere cooldown voor genezing extra voorrang. "
+                              "Kies ook kortere cooldowns voor Magma Totem en Searing Totem.",
+            "magma_priority": "Breng Magma Totem sneller naar rang 5 als Searing Totem even hoog of hoger staat. "
+                              "Bescherm genezing, extra doelwitten, area en een kortere cooldown.",
+            "totem_upgrades": "custom",
+        }}
+        self.path.write_text(json.dumps(old), encoding="utf-8")
+        BotMemory(self.path).bind("Feralas", self.terrain, NavigationMemory(), 10)
+        saved = BotMemory(self.path).data
+        goals = saved["user_goals"]
+        self.assertIn("altijd eerst Healing Wave en daarna Magma Totem", goals["spell_priority"])
+        self.assertIn("op elke rang", goals["magma_priority"])
+        self.assertEqual(goals["totem_upgrades"], "custom")
+        self.assertEqual(saved["runs"], old["runs"])
+
     def test_old_log_repeated_amulet_prompt_counts_as_one_cache(self):
         first = dict(kind="cache_opened", timer=365, gold_before=640, cost_before=86)
         purchase = dict(first, gold_before=559, cost_before=116)

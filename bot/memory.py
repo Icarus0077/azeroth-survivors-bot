@@ -43,20 +43,17 @@ _DEFAULT_USER_GOALS = {
     "escape_routes": ("Kies in alle zones een vrije doorgang langs groepen en obstakels. "
                       "Blijf bewegen, controleer beide flanken en voorkom rondjes bij muren en bomen."),
     "health_loss": "Neem bij snel gezondheidsverlies eerder afstand, ook bij gewone vijanden.",
-    "spell_priority": ("Geef Healing Wave en een kortere cooldown voor genezing extra voorrang. "
-                       "Kies ook kortere cooldowns voor Magma Totem en Searing Totem."),
-    "totem_upgrades": ("Langer overleven gaat voor. Verbeter Magma Totem en Searing Totem al vroeg. "
-                       "Kies bij minstens 90% gezondheid vanaf Healing Wave rang 3 extra doelwitten, "
-                       "area, kortere cooldown of een achtergebleven totem boven extra genezing. "
-                       "Behoud voorrang voor de genezingscooldown en voor genezing bij lage gezondheid."),
-    "magma_priority": ("Breng Magma Totem sneller naar rang 5 als Searing Totem even hoog of hoger staat. "
-                       "Bescherm genezing, extra doelwitten, area en een kortere cooldown."),
+    "spell_priority": ("Kies altijd eerst Healing Wave en daarna Magma Totem, ook bij upgrades en "
+                       "volle gezondheid. Kies bij meerdere Healing Wave-kaarten de kortste cooldown."),
+    "totem_upgrades": ("Vergelijk bonussen pas tussen kaarten voor dezelfde totem. "
+                       "Leer Frost Shock en Searing Totem als Healing Wave en Magma Totem ontbreken."),
+    "magma_priority": ("Kies Magma Totem op elke rang zodra Healing Wave ontbreekt, ook vóór een "
+                       "nieuwe Frost Shock of extra doelwitten voor Searing Totem."),
     "rerolls": ("Gebruik maximaal drie zichtbare Rerolls per run voor betere spreuken of items. "
                 "Neem voorkeursvaardigheden en gewenste sieraden direct; bewaar minstens één kans "
                 "voor een item en rol elk keuzescherm hoogstens eenmaal opnieuw."),
-    "totem_targets": ("Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "
-                      "+1 of meer extra doelwitten voor Magma Totem en Searing Totem. "
-                      "Kies het grootste aantal extra doelwitten en daarna de meeste extra area."),
+    "totem_targets": ("Kies bij meerdere kaarten van dezelfde totem de meeste extra doelwitten "
+                      "(+1 of meer) en daarna de meeste extra area."),
     "totem_area": ("Kies voor Magma Totem en Searing Totem bij evenveel extra doelwitten, ook nul, "
                    "de grootste toename van het werkingsgebied (area). Kies daarna de kortere cooldown."),
     "totem_status": ("Het aantal is een minimum per run en de afstand een richtwaarde. "
@@ -64,6 +61,36 @@ _DEFAULT_USER_GOALS = {
     "caches": "Zoek kisten en open ze zodra Gold ≥ cacheprijs en de route veilig is.",
     "zone_boundaries": ("Blijf in elke zone binnen het speelveld. "
                         "Vermijd randen en hoeken, ook tijdens gevechten en op weg naar kisten."),
+}
+
+# Upgrade only the exact defaults written by older versions. Keep custom goals.
+_PREVIOUS_GOALS = {
+    "spell_priority": (
+        "Geef Healing Wave en een kortere cooldown voor genezing extra voorrang. "
+        "Kies ook kortere cooldowns voor Magma Totem en Searing Totem.",
+    ),
+    "totem_upgrades": (
+        "Langer overleven gaat voor. Verbeter Magma Totem en Searing Totem al vroeg. "
+        "Kies bij minstens 90% gezondheid vanaf Healing Wave rang 3 extra doelwitten, "
+        "area, kortere cooldown of een achtergebleven totem boven extra genezing. "
+        "Behoud voorrang voor de genezingscooldown en voor genezing bij lage gezondheid.",
+    ),
+    "magma_priority": (
+        "Breng Magma Totem sneller naar rang 5 als Searing Totem even hoog of hoger staat. "
+        "Bescherm genezing, extra doelwitten, area en een kortere cooldown.",
+    ),
+    "totem_targets": (
+        "Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "
+        "+1 of meer extra doelwitten voor Magma Totem en Searing Totem. "
+        "Kies de grootste bonus en bij gelijke aantallen de kortere cooldown.",
+        "Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "
+        "+1 of meer extra doelwitten voor Magma Totem en Searing Totem. "
+        "Kies het grootste aantal extra doelwitten en daarna de meeste extra area.",
+    ),
+    "totem_status": (
+        "Het aantal is een minimum per run en de afstand een richtwaarde. "
+        "Het spel plaatst totems automatisch. Beide doelen zijn nog niet betrouwbaar meetbaar.",
+    ),
 }
 
 
@@ -339,17 +366,9 @@ class BotMemory:
         if not self.error:
             goals = self.data.setdefault("user_goals", {})
             if isinstance(goals, dict):
-                if goals.get("totem_status") == (
-                        "Het aantal is een minimum per run en de afstand een richtwaarde. "
-                        "Het spel plaatst totems automatisch. Beide doelen zijn nog niet betrouwbaar meetbaar."):
-                    goals["totem_status"] = _DEFAULT_USER_GOALS["totem_status"]
-                if goals.get("totem_targets") == (
-                        "Geef na genezing en het leren van de voorkeursvaardigheden voorrang aan "
-                        "+1 of meer extra doelwitten voor Magma Totem en Searing Totem. "
-                        "Kies de grootste bonus en bij gelijke aantallen de kortere cooldown."):
-                    goals["totem_targets"] = _DEFAULT_USER_GOALS["totem_targets"]
                 for key, value in _DEFAULT_USER_GOALS.items():
-                    goals.setdefault(key, value)
+                    if key not in goals or goals[key] in _PREVIOUS_GOALS.get(key, ()):
+                        goals[key] = value
 
     @property
     def bound(self) -> bool:

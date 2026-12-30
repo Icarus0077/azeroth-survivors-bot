@@ -452,10 +452,9 @@ def totem_area_gain(card: Card, lines: tuple[TextLine, ...]) -> float:
 def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set[str] | None = None,
                 lines: tuple[TextLine, ...] = (), game_seconds: int | None = None,
                 needs_totems: bool = False) -> Card:
-    """Learn the requested spells first, then weigh rarity and useful upgrades."""
+    """Always take Healing Wave, then Magma Totem, for new spells and upgrades."""
+    names = {card: canonical_spell(card.name) for card in cards}
     priorities = {
-        "magma totem": 36,
-        "healing wave": 35,
         "frost shock": 26,
         "searing totem": 20,
         "earth shock": 18,
@@ -469,7 +468,7 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         # a run; longer duration keeps more on the field as waves grow.
         if ((not needs_totems and (game_seconds is None or game_seconds < 240)) or
                 (health is not None and health < .55) or
-                canonical_spell(card.name) not in TOTEM_SPELLS):
+                names[card] not in TOTEM_SPELLS):
             return 0
         if changes is None:
             changes = _changes(_card_text(card, lines))
@@ -480,7 +479,7 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
                    + (min(40, 4 * cooldown) if needs_totems else 0))
 
     def score(card: Card, include_rarity: bool = True) -> float:
-        name = canonical_spell(card.name)
+        name = names[card]
         points = priorities.get(name, 5)
         if include_rarity:
             points += rarity_points.get(card.rarity, 0)
@@ -490,82 +489,42 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
         points += _spell_bonus_score(changes)
         points += _level_up_stat_score(changes)
         points += totem_growth(card, changes)
-        if name == "healing wave" and known_spells is not None and name not in known_spells:
-            points += 8
         if card.is_new:
             points -= 3
         if name == "unknown":
             points -= 20
         return points
 
+    def totem_key(card: Card) -> tuple[TotemGains, float]:
+        # TotemGains compares targets, area, cooldown, duration, then damage.
+        return _totem_gains(_card_text(card, lines)), score(card, include_rarity=False)
+
+    # These two spells outrank even a NEW SPELL or a stronger bonus on a
+    # different spell. Only compare bonuses within the winning spell.
+    healing = [card for card in cards if names[card] == "healing wave"]
+    if healing:
+        return max(healing, key=lambda c: (_cooldown_gain(_changes(_card_text(c, lines))), score(c)))
+    magma = [card for card in cards if names[card] == "magma totem"]
+    if magma:
+        return max(magma, key=totem_key)
+
     preferred = set(PREFERRED_SPELLS)
-    if any(canonical_spell(card.name) in preferred for card in cards):
-        cards = tuple(card for card in cards if canonical_spell(card.name) != "lightning bolt")
-    missing = preferred - (known_spells or set())
-    # A NEW SPELL label is direct evidence even if earlier OCR marked it learned.
-    missing.update(canonical_spell(card.name) for card in cards
-                   if card.is_new and canonical_spell(card.name) in preferred)
-    new_preferred = [card for card in cards if card.is_new
-                     and canonical_spell(card.name) in missing]
+    if any(names[card] in preferred for card in cards):
+        cards = tuple(card for card in cards if names[card] != "lightning bolt")
+    # A NEW SPELL label overrides any earlier OCR of the known spells.
+    new_preferred = [card for card in cards if card.is_new and names[card] in preferred]
     if new_preferred:
-        # Learn the requested build before repeatedly raising an existing
-        # Healing Wave rank. An urgent healing card can still save a low-HP
-        # run when its cooldown is visibly shorter.
-        new_healing = [card for card in new_preferred
-                       if canonical_spell(card.name) == "healing wave"]
-        if new_healing:
-            return max(new_healing, key=score)
-        healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
-        if healing and health is not None and (
-                health < .4 or (health < .55 and any(
-                    _cooldown_gain(_changes(_card_text(card, lines))) > 0 for card in healing))):
-            return max(healing, key=score)
-        return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(canonical_spell(card.name)))
-    # Compare visible totem upgrades before ordinary spell damage and
-    # rarity. A signed duration/damage bonus on a ranked totem is useful
-    # from the opening wave, even without a cooldown or extra target.
+        return min(new_preferred, key=lambda card: PREFERRED_SPELLS.index(names[card]))
     upgrades = []
     for card in cards:
-        if canonical_spell(card.name) in TOTEM_SPELLS:
+        if names[card] in TOTEM_SPELLS:
             column = _card_text(card, lines)
             gains = _totem_gains(column)
             if any(gains[:3]) or (_rank(column) and any(gains)):
-                upgrades.append((gains, card))
-
-    # Healing cooldowns and emergency healing still matter at high rank.
-    healing = [card for card in cards if canonical_spell(card.name) == "healing wave"]
-    if healing:
-        chosen_heal = max(healing, key=lambda c: (_cooldown_gain(_changes(_card_text(c, lines))), score(c)))
-        column = _card_text(chosen_heal, lines)
-        changes = _changes(column)
-        if _cooldown_gain(changes) or (health is not None and health < .90):
-            return chosen_heal
-        # A healthy Shaman with Healing Wave established needs crowd
-        # coverage. Don't buy every minor +healing while both totems lag.
-        heal_rank = _rank(column)
-        if ((heal_rank and heal_rank < 7) or
-                any(gain > 0 and "healing" in effect for gain, effect in changes)):
-            if health is None or not heal_rank or heal_rank < 3:
-                return chosen_heal
-            upgrades = [(gains, card) for gains, card in upgrades if any(gains[:3])
-                        or (_rank(_card_text(card, lines)) or heal_rank) < heal_rank]
-            if not upgrades:
-                return chosen_heal
+                upgrades.append(card)
     if upgrades:
-        # Build Magma through rank five before pushing Searing further ahead.
-        # Preserve targets, area and an actual cooldown cut over plain damage.
-        searing_rank = max((_rank(_card_text(card, lines)) or 0 for _, card in upgrades
-                            if canonical_spell(card.name) == "searing totem"), default=0)
-
-        def upgrade_key(pair: tuple[TotemGains, Card]) -> tuple:
-            gains, card = pair
-            rank = _rank(_card_text(card, lines)) or 0
-            early_magma = (canonical_spell(card.name) == "magma totem"
-                           and 0 < rank < 5 and rank <= searing_rank)
-            return (gains.targets, gains.area, gains.cooldown > 0, early_magma,
-                    gains.cooldown, gains.duration, gains.damage, score(card, include_rarity=False))
-
-        return max(upgrades, key=upgrade_key)[1]
+        return max(upgrades, key=totem_key)
+    missing = preferred - (known_spells or set())
     if missing:
         # Keep free spell slots for the requested build when no requested new spell appears.
         existing = [card for card in cards if not card.is_new and card.name != "UNKNOWN"]

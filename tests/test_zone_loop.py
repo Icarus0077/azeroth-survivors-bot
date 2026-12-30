@@ -189,21 +189,44 @@ class SoloRunTests(unittest.TestCase):
             with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
                 self.replay(Path(root), zone)
 
+    def test_strict_healing_then_magma_on_level_up_in_every_zone(self):
+        playing = Observation("playing", (), (), 1., "05:07", False)
+        heal = Card(1, "Healing Wave", "RARE", False, .28, .54)
+        frost = Card(1, "Frost Shock", "LEGENDARY", True, .28, .54)
+        magma = Card(2, "Magma Totem", "COMMON", False, .50, .54)
+        searing = Card(3, "Searing Totem", "LEGENDARY", False, .72, .54)
+        lines = (TextLine("Rank 6 » 7 +7% healing", .28, .61, 1),
+                 TextLine("Rank 9 » 10 +18% damage", .50, .61, 1),
+                 TextLine("Rank 2 » 3 +2 targets", .72, .61, 1),
+                 TextLine("Reroll 3", .68, .82, 1))
+        for zone in ZONE_BOSSES:
+            base = Reading(zone, None, 0, 0, 0, None, None, (0, 0), 25,
+                           8, (0, 0), .7, 4, None, 50)
+            for first, picked in ((heal, heal), (frost, magma)):
+                offer = Observation("level_up", lines if first == heal else lines[1:],
+                                    (first, magma, searing), None, None, False)
+                obs = [playing, offer, replace(playing, state="victory", health=None)]
+                with self.subTest(zone=zone, first=first.name), tempfile.TemporaryDirectory() as root, \
+                        patch.object(run, "click_client", return_value=True) as click:
+                    self.run_frames(Path(root), [base, None, None], obs,
+                                    picture=Mock(width=1000, height=800))
+                    click.assert_called_once_with(1, round(1000 * picked.x), 432)
+
     def test_records_totem_offers_separately_from_selected_card_and_click(self):
         playing = Observation("playing", (), (), 1., "00:44", False)
-        cards = (Card(1, "Magma Totem", "LEGENDARY", False, .28, .54),
-                 Card(2, "Searing Totem", "COMMON", False, .50, .54),
-                 Card(3, "Healing Wave", "COMMON", False, .72, .54))
         bonuses = (TextLine("+1 target", .28, .61, 1), TextLine("+2 targets", .50, .61, 1))
         area = TextLine("+12% area", .28, .63, 1)
         heal = TextLine("-6% cooldown", .72, .61, 1)
-        for lines, selected, sent, animating in (
-            (bonuses + (area,), 2, True, False),
-            (bonuses, 2, False, False),
-            (bonuses + (heal,), 3, True, True),
-            ((area,), 1, True, False),
-            ((area, heal), 3, True, True),
+        for lines, third, selected, sent, animating in (
+            (bonuses + (area,), "Frost Shock", 1, True, False),
+            (bonuses, "Frost Shock", 1, False, False),
+            (bonuses + (heal,), "Healing Wave", 3, True, True),
+            ((area,), "Frost Shock", 1, True, False),
+            ((area, heal), "Healing Wave", 3, True, True),
         ):
+            cards = (Card(1, "Magma Totem", "LEGENDARY", False, .28, .54),
+                     Card(2, "Searing Totem", "COMMON", False, .50, .54),
+                     Card(3, third, "COMMON", False, .72, .54))
             offer = replace(playing, state="level_up", cards=cards, lines=lines, timer=None, health=None)
             observations = [offer, replace(playing, state="victory")]
             if animating:
@@ -218,10 +241,10 @@ class SoloRunTests(unittest.TestCase):
                 click.assert_called_once_with(1, round(1000 * cards[selected - 1].x), 432)
                 self.assertEqual(event["number"], selected)
                 self.assertIs(event["click_sent"], sent)
-                self.assertEqual(event["totem_extra_targets"], 2 if selected == 2 else 0)
+                self.assertEqual(event["totem_extra_targets"], 1 if selected == 1 and bonuses[0] in lines else 0)
                 self.assertEqual([c["totem_extra_targets"] for c in event["choices"]],
                                  [1, 2, 0] if bonuses[0] in lines else [0, 0, 0])
-                self.assertEqual(event["totem_area_gain"], 12 if selected == 1 else 0)
+                self.assertEqual(event["totem_area_gain"], 12 if selected == 1 and area in lines else 0)
                 self.assertEqual([c["totem_area_gain"] for c in event["choices"]],
                                  [12, 0, 0] if area in lines else [0, 0, 0])
                 expected = r"^totem-offer-\d+\.png$" if animating else r"^state-\d+-level_up\.png$"
