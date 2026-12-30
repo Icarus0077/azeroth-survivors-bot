@@ -221,6 +221,42 @@ class LevelUpTests(unittest.TestCase):
             self.assertEqual(fields["totem_cooldown_gain"], 19)
             self.assertEqual(fields["totem_duration_gain"], 60)
 
+    def test_feralas_level_13_recovers_magma_minus_in_original_colours(self):
+        with patch("bot.vision.RapidOCR") as engine:
+            engine.return_value.side_effect = [
+                self.ocr_result(("LEVEL UP", 647, 310), ("COMMON", 648, 545),
+                                ("Magma Totem", 648, 565), ("Rank 3 » 4", 648, 586),
+                                ("-ldo n", 648, 620), ("COMMON", 928, 544),
+                                ("Searing Totem", 928, 565), ("Rank 3 » 4", 928, 586),
+                                ("+15% duration", 928, 633)),
+                self.ocr_result(("on %", 158, 40)),
+                self.ocr_result(("-7% cooldown", 158, 40)),
+            ]
+            obs = Vision().observe(Image.new("RGB", (1727, 1371), (12, 16, 20)))
+            chosen = choose_card(obs.cards, .92, self.full_build, obs.lines, 127)
+            self.assertEqual(chosen.name, "Magma Totem")
+            self.assertEqual(spell_details(chosen, obs.lines)["totem_cooldown_gain"], 7)
+            self.assertTrue(np.all(engine.return_value.call_args.args[0][0, 0] == [12, 16, 20]))
+
+    def test_magma_catches_up_to_rank_five_without_losing_targets_area_or_healing(self):
+        magma = Card(1, "Magma Totem", "COMMON", False, .28, .54)
+        searing = Card(2, "Searing Totem", "EPIC", False, .72, .54)
+        for earlier, later, expected in (
+                ("Rank 4 » 5 -7% cooldown", "Rank 5 » 6 -11% cooldown", magma),
+                ("Rank 3 » 4 +18% damage", "Rank 3 » 4 +25% duration", magma),
+                ("Rank 5 » 6 -7% cooldown", "Rank 6 » 7 -11% cooldown", searing),
+                ("Rank 4 » 5 -7% cooldown", "Rank 2 » 3 -11% cooldown", searing),
+                ("Rank 3 » 4 +18% damage", "Rank 4 » 5 -6% cooldown", searing),
+                ("Rank 3 » 4 -7% cooldown", "Rank 4 » 5 +12% area", searing),
+                ("Rank 3 » 4 +18% area", "Rank 4 » 5 +1 target", searing)):
+            with self.subTest(magma=earlier, searing=later):
+                lines = (TextLine(earlier, .28, .61, 1), TextLine(later, .72, .61, 1))
+                for order in ((magma, searing), (searing, magma)):
+                    self.assertEqual(choose_card(order, .8, self.full_build, lines, 301), expected)
+                heal = self.cards[1]
+                heal_lines = lines + (TextLine("Rank 4 » 5 -14% cooldown", .5, .61, 1),)
+                self.assertEqual(choose_card((magma, heal, searing), 1., self.full_build, heal_lines), heal)
+
     def test_upgrade_underlevelled_totems_when_healthy_but_keep_healing_cooldowns(self):
         heal = Card(1, "Healing Wave", "UNCOMMON", False, .28, .54)
         for spell in ("Magma Totem", "Searing Totem"):

@@ -144,8 +144,20 @@ class Vision:
         self.ocr = RapidOCR()
         self.ocr_scale = 0.75
 
+    def _alert_row(self, rgb: np.ndarray, x: float, y: float) -> TextLine | None:
+        # RapidOCR keeps these switches across calls. Restore them even
+        # after an error so the next full screen still detects text boxes.
+        det, cls = self.ocr.use_det, self.ocr.use_cls
+        try:
+            row = self.ocr(rgb, use_det=False, use_cls=False)
+        finally:
+            self.ocr.use_det, self.ocr.use_cls = det, cls
+        if row.txts and row.scores[0] >= .80:
+            return TextLine(str(row.txts[0]), x, y, float(row.scores[0]))
+        return None
+
     def alert_lines(self, image: Image.Image) -> tuple[TextLine, ...]:
-        """Read just the two live banner rows before the slower full screen."""
+        """Check live banners and the enemy portrait before the slower full screen."""
         w, h = image.size
         lines = []
         for y in (.347, .370):
@@ -159,15 +171,18 @@ class Vision:
                    & (r > g+8) & (r < g+46) & (g > b+10) & (g < b+54))
             if ink.mean() < .006:
                 continue
-            # RapidOCR keeps these switches across calls. Restore them for
-            # menus, health checks and card recognition even after an error.
-            det, cls = self.ocr.use_det, self.ocr.use_cls
-            try:
-                row = self.ocr(rgb, use_det=False, use_cls=False)
-            finally:
-                self.ocr.use_det, self.ocr.use_cls = det, cls
-            if row.txts and row.scores[0] >= .80:
-                lines.append(TextLine(str(row.txts[0]), .5, y, float(row.scores[0])))
+            row = self._alert_row(rgb, .5, y)
+            if row:
+                lines.append(row)
+        # The target name sits on a red strip, separate from the boss bar.
+        # A Runner can be selected during a simultaneous boss warning.
+        portrait = np.asarray(image.crop((round(.221*w), round(.101*h),
+                                          round(.328*w), round(.122*h))).convert("RGB"))
+        r, g, b = portrait.astype(np.int16).transpose(2, 0, 1)
+        if ((r > 95) & (r > 2*g) & (r > 2*b)).mean() > .15:
+            row = self._alert_row(portrait, .275, .111)
+            if row:
+                lines.append(row)
         return tuple(lines)
 
     def observe(self, image: Image.Image) -> Observation:
@@ -265,9 +280,6 @@ class Vision:
             # in this channel. Preserve the thin minus on the lower row.
             ink = (pixels[:, :, 1:2] > 85).astype(np.uint8) * 255
             pixels = np.repeat(ink, 3, axis=2)
-        result = self.ocr(pixels)
-        if result.txts is None:
-            return ()
         def relevant(text: str) -> bool:
             if totem_column is not None:
                 # The other line on a two-bonus card may already be readable.
@@ -277,10 +289,23 @@ class Vision:
                     _totem_gains(text), _totem_gains(totem_column)))
             return any(effect.startswith(("cooldown", "healing")) for _, effect in _changes(text))
 
-        return tuple(TextLine(str(text), (x + float(np.mean(box[:, 0]))) / w,
-                              (y + float(np.mean(box[:, 1]))) / h, float(score))
-                     for box, text, score in zip(result.boxes, result.txts, result.scores)
-                     if score >= .8 and relevant(str(text).lower()))
+        # Thresholding sometimes erases a thin minus or the word cooldown.
+        # On ranked cards try the original colours if the mask yielded nothing.
+        # Stop on the first useful read so a bonus is never counted twice.
+        attempts = [pixels]
+        if totem_column is not None and _rank(totem_column):
+            attempts.append(np.asarray(region))
+        for attempt in attempts:
+            result = self.ocr(attempt)
+            if result.txts is None:
+                continue
+            found = tuple(TextLine(str(text), (x + float(np.mean(box[:, 0]))) / w,
+                                   (y + float(np.mean(box[:, 1]))) / h, float(score))
+                          for box, text, score in zip(result.boxes, result.txts, result.scores)
+                          if score >= .8 and relevant(str(text).lower()))
+            if found:
+                return found
+        return ()
 
     @staticmethod
     def _cards(lines: list[TextLine]) -> tuple[Card, ...]:
@@ -527,7 +552,20 @@ def choose_card(cards: tuple[Card, ...], health: float | None, known_spells: set
             if not upgrades:
                 return chosen_heal
     if upgrades:
-        return max(upgrades, key=lambda pair: (pair[0], score(pair[1], include_rarity=False)))[1]
+        # Build Magma through rank five before pushing Searing further ahead.
+        # Preserve targets, area and an actual cooldown cut over plain damage.
+        searing_rank = max((_rank(_card_text(card, lines)) or 0 for _, card in upgrades
+                            if canonical_spell(card.name) == "searing totem"), default=0)
+
+        def upgrade_key(pair: tuple[TotemGains, Card]) -> tuple:
+            gains, card = pair
+            rank = _rank(_card_text(card, lines)) or 0
+            early_magma = (canonical_spell(card.name) == "magma totem"
+                           and 0 < rank < 5 and rank <= searing_rank)
+            return (gains.targets, gains.area, gains.cooldown > 0, early_magma,
+                    gains.cooldown, gains.duration, gains.damage, score(card, include_rarity=False))
+
+        return max(upgrades, key=upgrade_key)[1]
     if missing:
         # Keep free spell slots for the requested build when no requested new spell appears.
         existing = [card for card in cards if not card.is_new and card.name != "UNKNOWN"]

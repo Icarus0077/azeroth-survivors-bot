@@ -16,6 +16,61 @@ from bot.vision import TextLine, Vision
 
 
 class EarlyEscapeTests(unittest.TestCase):
+    def test_runner_is_read_before_full_ocr_even_with_a_boss_warning(self):
+        vision = Vision.__new__(Vision)
+        vision.ocr = Mock(use_det=True, use_cls=True)
+        vision.ocr.side_effect = [Mock(txts=("Break the tether!",), scores=(.98,)),
+                                  Mock(txts=("Longtooth Runner",), scores=(.99,))]
+        picture = Image.new("RGB", (1727, 1371))
+        draw = ImageDraw.Draw(picture)
+        draw.rectangle((390, 142, 559, 161), fill=(165, 5, 5))
+        draw.rectangle((700, 470, 970, 485), fill=(240, 212, 178))
+        lines = vision.alert_lines(picture)
+        window = EscapeWindow()
+        self.assertEqual(window.observe_alerts(0, lines, quick=True), "attack")
+        self.assertTrue(window.runner_visible)
+        self.assertTrue(window.surrounded(2.9))
+        self.assertFalse(window.can_regroup(2, 1.))
+        self.assertTrue(vision.ocr.use_det and vision.ocr.use_cls)
+
+    def test_runner_reacts_to_small_hits_but_a_steady_portrait_does_not_repeat(self):
+        flight = EscapeWindow()
+        runner = (TextLine("Longtooth Runner", .275, .111, .99),)
+        self.assertEqual(flight.observe_alerts(1, runner, quick=True), "runner")
+        flight.observe_alerts(2, (), quick=True)
+        self.assertIsNone(flight.observe_alerts(3, runner))
+        self.assertFalse(flight.active(4.1))
+        flight.damage(4.1, 1., False)
+        self.assertTrue(flight.damage(4.4, .97, False))
+        self.assertTrue(flight.surrounded(9.3))
+        self.assertFalse(flight.can_regroup(5, 1.))
+        flight.observe_alerts(5, (TextLine("Woodpaw Mongrel", .275, .111, .99),))
+        self.assertFalse(flight.runner_visible)
+        self.assertFalse(flight.surrounded(9.5))
+        self.assertEqual(flight.observe_alerts(10, runner, quick=True), "runner")
+
+    def test_two_distant_labels_start_breakout_before_either_is_large(self):
+        image = Image.new("RGB", (864, 686), (80, 95, 35))
+        draw = ImageDraw.Draw(image)
+        for x, y, expected in ((120, 255, False), (120, 269, False), (230, 307, True)):
+            for offset in range(0, 68, 9):
+                draw.rectangle((x+offset, y, x+offset+2, y+10), fill=(230, 5, 5))
+            seen = detect_orange_hazard(image)
+            self.assertEqual(seen.group, expected)
+            self.assertEqual(seen.melee_side, "left" if expected else None)
+
+    def test_busy_flank_is_a_direction_hint_only_and_ignores_hud(self):
+        image = Image.new("RGB", (864, 686), (80, 95, 35))
+        draw = ImageDraw.Draw(image)
+        for x in range(60, 300, 18):
+            draw.rectangle((x, 540, x+8, 663), fill="white")
+        self.assertIsNone(detect_orange_hazard(image).crowded_side)
+        for x in range(60, 300, 18):
+            draw.rectangle((x, 315, x+8, 464), fill=(160, 190, 225))
+        seen = detect_orange_hazard(image)
+        self.assertEqual(seen.crowded_side, "left")
+        self.assertFalse(seen.risk or seen.group or seen.melee_side)
+
     def test_quick_swarm_banner_ignores_chat_and_restores_full_screen_reader(self):
         vision = Vision.__new__(Vision)
         vision.ocr = Mock(use_det=True, use_cls=True)

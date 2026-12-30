@@ -21,7 +21,7 @@ from bot.equipment_flow import equip_after_run
 from bot.focus import FoeFocus
 from bot.game_clock import GameClock
 from bot.hazards import (EscapeWindow, HealthWindow, RESUME_AT, RETREAT_BELOW,
-                         detect_orange_hazard, escape_reason)
+                         detect_orange_hazard)
 from bot.minimap import CacheBudget, bank_turn, find_lair, map_heading, map_texture, map_translation
 from bot.memory import BotMemory, defeat_cause
 from bot.mouse import click_client
@@ -180,6 +180,7 @@ def main() -> None:
                 water = detect_water(image)
                 orange = detect_orange_hazard(image)
                 hit = False
+                pressured = False
                 contact = False
                 fast_health = None
                 # The first live frame after choosing a card is often the
@@ -188,15 +189,13 @@ def main() -> None:
                 after_choice = bool(last_state in ("level_up", "treasure")
                                     and last_click >= level_up_since and heading and sample
                                     and previous and sample.zone == previous.zone
-                                    and sample.tick != previous.tick
-                                    and (flight.active(captured_at) or
-                                         (last_health is not None and last_health < RETREAT_BELOW)))
+                                    and sample.tick != previous.tick)
                 if last_state == "playing" or after_choice:
                     fast_health = hud_health_fraction(image)
                     peak = health_window.observe(captured_at, fast_health)
                     hit = guide.quick_retreat(sample, peak, fast_health)
                     contact = bool(fast_health is not None and orange.melee_side)
-                    flight.damage(captured_at, fast_health, hit)
+                    pressured = flight.damage(captured_at, fast_health, hit)
                     if hit:
                         log("health_warning", health=fast_health, peak=peak,
                             target=sample.kind if sample else None, zone=boss_route.zone)
@@ -219,26 +218,29 @@ def main() -> None:
                         closing_m=round(guide.closing_m, 2), health=fast_health, rush=guide.boss_rush)
                     if guide.boss_rush:
                         flight.close_enemy(captured_at)
+                alert_lines = ()
                 banner = None
                 if fast_health and not chat_cancelled and fast_dodges < 3:
-                    banner = escape_reason(vision.alert_lines(image))
-                fast_alert = banner in ("attack", "swarm", "last_stand", "reinforcements")
-                if fast_alert:
-                    flight.warning(captured_at, banner)
+                    alert_lines = vision.alert_lines(image)
+                    banner = flight.observe_alerts(captured_at, alert_lines, quick=True)
+                fast_alert = banner is not None
                 # Burst damage beside one visible mob can precede the
                 # second readable name. Never reverse into that chase.
-                if (contact and orange.group) or (hit and (contact or flight.runner_visible)):
+                runner_pressure = flight.runner_visible and (hit or contact)
+                if runner_pressure or (contact and (orange.group or hit)):
                     flight.warning(captured_at, "swarm")
                 swarm = flight.surrounded(captured_at)
                 resume_escape = bool(after_choice and fast_health and
-                                     (fast_health < RETREAT_BELOW or swarm or hit or contact or orange.risk))
+                                     (fast_health < RETREAT_BELOW or swarm or hit or contact
+                                      or fast_alert or incoming or orange.risk))
                 blocked_step = progress.update(
                     sample.position if sample else None, sample.tick if sample else None,
                     movement.walked_forward and (last_state == "playing" or resume_escape),
                     preview=last_movement_result in ("obstacle_preview", "obstacle_clearance"),
                     breakout=swarm)
                 at_wall = bool(building.wall_side or building.obstacle_turn)
-                danger = (orange.risk or hit or contact or incoming or fast_alert or resume_escape
+                danger = (orange.risk or hit or pressured or contact or incoming or fast_alert or resume_escape
+                          or (swarm and orange.crowded_side is not None)
                           or (at_wall and flight.active(captured_at)))
                 terrain_risk = (water.risk or water.surrounded or building.inside or building.turn_away
                                 or building.obstacle_turn or outward or blocked_step is not None
@@ -268,8 +270,9 @@ def main() -> None:
                 # A wall can force a turn in place. Recheck the new heading
                 # immediately instead of waiting for OCR with no movement key
                 # held. Require fresh game ticks and a visible health bar for
-                # follow-ups. After three steps allow one last check for a
-                # clear opening if the last turn left us stopped in a pack.
+                # follow-ups. A pack still landing hits can take most of the
+                # health bar during one full read. Allow two extra fresh steps
+                # while losing health, then always check the whole screen.
                 fresh = (sample and previous and sample.tick != previous.tick and heading
                          and fast_health is not None)
                 after_turn = last_movement_result in ("obstacle_preview", "obstacle_clearance",
@@ -283,6 +286,7 @@ def main() -> None:
                               and urgent and swarm and fast_health > 0)
                 quick = ((fast_dodges == 0 and (danger or (fresh and building.scenery)))
                          or (fast_dodges < 3 and urgent and (danger or after_turn or pinned))
+                         or (3 <= fast_dodges < 5 and urgent and swarm and pressured and fast_health > 0)
                          or (fast_dodges == 3 and urgent and swarm and after_turn
                              and not at_wall and not terrain_risk and fast_health > 0))
                 if (quick and (last_state == "playing" or resume_escape) and fast_health
@@ -321,7 +325,8 @@ def main() -> None:
                         "orange_avoidance" if orange.risk else "critical_retreat",
                         action=quick_result, fast=True, after_choice=resume_escape,
                         step=fast_dodges, health=last_health,
-                        swarm=swarm, turn=round(dodge.right, 2) if dodge else None,
+                        swarm=swarm, runner=flight.runner_visible, crowded_side=orange.crowded_side,
+                        turn=round(dodge.right, 2) if dodge else None,
                         wall_side=building.wall_side, obstacle_turn=movement.visual_turn,
                         scenery=building.scenery,
                         position=sample.position if sample else None,
@@ -544,12 +549,12 @@ def main() -> None:
                     time.sleep(.1)
                     continue
 
-                # Never re-use a stale bearing. Keep the identity through
-                # unreadable frames and through hazard or menu interruptions.
-                reason = escape_reason(observation.lines) or banner
-                flight.damage(now, observation.health, hit)
-                flight.warning(now, reason)
-                if orange.group:
+                # The fast HUD and the full read share one screenshot. Count
+                # its health once, even if the second pass finishes much later.
+                if fast_health is None:
+                    flight.damage(now, observation.health, hit)
+                reason = flight.observe_alerts(now, observation.lines + alert_lines) or banner
+                if orange.group or (orange.melee_side and flight.runner_visible):
                     flight.warning(now, "swarm")
                 swarm = flight.surrounded(now)
                 if reason:
@@ -752,7 +757,8 @@ def main() -> None:
                 if sample and movement_result in ("foe_range", "critical_retreat_range", "totem_spacing", "totem_orbit",
                                                   "roam_inward", "attack_escape", "orange_route"):
                     log("steering", action=movement_result, target=sample.kind, serial=sample.serial,
-                        swarm=swarm, wall_side=building.wall_side, turn=round(course.right, 2) if course else None,
+                        swarm=swarm, runner=flight.runner_visible, crowded_side=orange.crowded_side,
+                        wall_side=building.wall_side, turn=round(course.right, 2) if course else None,
                         distance_m=round(math.hypot(*sample.target), 2) if sample.target else None,
                         position=sample.position, outward=outward,
                         last_totem_m=round(math.hypot(*sample.last_totem), 2) if sample.last_totem else None,

@@ -43,6 +43,12 @@ class HealthWindow:
         return peak
 
 
+def runner_portrait(lines: tuple[TextLine, ...]) -> bool:
+    return any(.18 < line.x < .36 and .075 < line.y < .14 and line.confidence >= .8
+               and re.sub("[^a-z]", "", line.text.casefold()) == "longtoothrunner"
+               for line in lines)
+
+
 def escape_reason(lines: tuple[TextLine, ...]) -> str | None:
     """Only use live banners and the current target portrait, never chat."""
     text = " ".join(line.text.casefold() for line in lines if .23 < line.x < .77 and .24 < line.y < .50)
@@ -59,11 +65,10 @@ def escape_reason(lines: tuple[TextLine, ...]) -> str | None:
         "tether drains", "break the tether", "get away", "move away", "run away", "move out of",
     )):
         return "attack"
-    if any(.18 < line.x < .36 and .075 < line.y < .14 and line.confidence >= .8
-           and re.sub("[^a-z]", "", line.text.casefold()) == "longtoothrunner" for line in lines):
-        return "runner"
     if " approaches " in f" {text} ":
         return "reinforcements"
+    if runner_portrait(lines):
+        return "runner"
     return None
 
 
@@ -80,36 +85,59 @@ class EscapeWindow:
     swarm_until: float = float("-inf")
     previous_health: float | None = None
 
-    def damage(self, now: float, health: float | None, hit: bool) -> None:
+    def damage(self, now: float, health: float | None, hit: bool) -> bool:
+        """Report falling health during a breakout or with a Runner selected."""
         falling = health is not None and self.previous_health is not None and health < self.previous_health - .01
         self.previous_health = health
         if health is not None and (hit or health < RETREAT_BELOW):
             duration = 6 if health <= .55 else 4 if hit else 2.5
             self.until = max(self.until, now + duration)
             self.direct_until = max(self.direct_until, now + duration)
-        if health is not None and now < self.swarm_until and (hit or falling):
+        if health is not None and (now < self.swarm_until or self.runner_visible) and (hit or falling):
             # A pack remains dangerous after its banner disappears. Keep
             # choosing a breakout path while it is still landing hits.
             self.swarm_until = max(self.swarm_until, now + 5)
             self.direct_until = max(self.direct_until, self.swarm_until)
+            return falling
+        return False
 
     def close_enemy(self, now: float) -> None:
         self.until = max(self.until, now + 2.5)
         self.direct_until = max(self.direct_until, now + 1.5)
 
+    def observe_alerts(self, now: float, lines: tuple[TextLine, ...], *,
+                       quick: bool = False) -> str | None:
+        """React once per target, even when a banner is also on screen."""
+        reason = escape_reason(lines)
+        if runner_portrait(lines):
+            if not self.runner_visible:
+                self.warning(now, "runner")
+            elif reason == "runner":
+                return None
+        elif not quick:
+            # Missing one small crop is not evidence that the target changed.
+            self.runner_visible = False
+        if reason and reason != "runner":
+            self.warning(now, reason)
+        return reason
+
     def warning(self, now: float, reason: str | None) -> None:
         # A distant auto-target can remain selected while the player is safe.
         # Repeated close labels and damage keep the escape active independently.
-        if reason in ("swarm", "reinforcements"):
+        if reason == "runner":
+            if self.runner_visible:
+                return
+            self.runner_visible = True
+        if reason in ("swarm", "reinforcements", "runner"):
             # Start opening a path as the pack approaches, before the next
             # hit. A later reinforcement banner must not shorten a breakout.
-            self.swarm_until = max(self.swarm_until, now + (6 if reason == "swarm" else 4))
+            duration = {"swarm": 6, "reinforcements": 4, "runner": 3}[reason]
+            self.swarm_until = max(self.swarm_until, now + duration)
             self.direct_until = max(self.direct_until, self.swarm_until)
-        if reason and not (reason == "runner" and self.runner_visible):
-            duration = {"last_stand": 6, "runner": 3, "reinforcements": 3}.get(reason, 4)
+        elif reason:
+            duration = 6 if reason == "last_stand" else 4
             self.until = max(self.until, now + duration)
             self.direct_until = max(self.direct_until, now + (6 if reason == "last_stand" else 1.5))
-        self.runner_visible = reason == "runner"
 
     def active(self, now: float) -> bool:
         return now < max(self.until, self.swarm_until)
@@ -135,6 +163,7 @@ class OrangeHazard:
     melee_side: str | None = None
     lanes: tuple[float, float, float] = (0., 0., 0.)
     multiple_enemies: bool = False
+    crowded_side: str | None = None
 
     @property
     def flanked(self) -> bool:
@@ -166,13 +195,14 @@ def _enemy_labels(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> tuple
     labels = []
     sides = set()
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(rows)[2][1:]:
-        if not (14 <= h <= 62 and w >= max(72, 3 * h)):
+        if not (10 <= h <= 62 and w >= max(58, 3 * h)):
             continue
         # Reject solid attacks, red beams and broad spell effects.
         letters = ink[y:y+h, x:x+w]
         if not .055 < letters.mean() < .48:
             continue
-        if np.count_nonzero(cv2.connectedComponentsWithStats(letters)[2][1:, 3] >= h * .3) < 3:
+        glyphs = np.count_nonzero(cv2.connectedComponentsWithStats(letters)[2][1:, 3] >= h * .3)
+        if glyphs < (5 if h < 14 or w < 72 else 3):
             continue
         centre = x + w / 2
         location = "left" if centre < 380 else "right" if centre > 484 else "centre"
@@ -195,6 +225,23 @@ def _enemy_labels(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> tuple
     if "centre" in sides and len(sides) > 1:
         side = "left" if "left" in sides else "right"
     return side, True
+
+
+def _crowded_flank(rgb: np.ndarray) -> str | None:
+    """Compare visual clutter beside the player when names are obscured.
+
+    Dense silhouettes and combat effects can hide the ground. Scenery can
+    look similar, so this is a route preference only during a known breakout.
+    """
+    def density(x: int) -> float:
+        strip = rgb[271:510, x:x+240]
+        contrast = cv2.morphologyEx(strip, cv2.MORPH_GRADIENT, np.ones((9, 9), np.uint8))
+        return float((contrast.max(axis=2) > 90).mean())
+
+    left, right = density(50), density(574)
+    if max(left, right) < .20 or abs(left-right) < .16:
+        return None
+    return "left" if left > right else "right"
 
 
 def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
@@ -262,4 +309,4 @@ def detect_orange_hazard(image: Image.Image) -> OrangeHazard:
     lanes = tuple(float(hot[240:380, x:y].mean()) for x, y in ((78, 282), (315, 549), (582, 786)))
     side, multiple = _enemy_labels(red, green, blue)
     return OrangeHazard(risk, left, near_left, underfoot, right, near_right, ring, ahead_red,
-                        side, lanes, multiple)
+                        side, lanes, multiple, _crowded_flank(rgb))

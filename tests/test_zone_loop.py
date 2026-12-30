@@ -21,6 +21,66 @@ from bot.zoneguide import Reading
 
 
 class SoloRunTests(unittest.TestCase):
+    def test_group_disappears_behind_effects_but_exit_is_checked_before_the_next_hit(self):
+        playing = Observation("playing", (), (), 1., "06:19", False)
+        clear = OrangeHazard()
+        group = OrangeHazard(melee_side="left", multiple_enemies=True)
+        crowded = OrangeHazard(crowded_side="left")
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                base = Reading(zone, None, 0, 0, 0, None, None, (0, 0), 120,
+                               8, None, None, 4, None, 10)
+                frames = [replace(base, tick=10+i*4, position=(i*2, 0)) for i in range(4)] + [None]
+                obs = [playing, playing, replace(playing, state="victory", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs, [1., 1., 1., None],
+                                          hazards=[clear, group, crowded, clear, clear])
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                moves = [e for e in events if e.get("action") and e.get("fast")]
+                self.assertEqual([e["step"] for e in moves], [1, 2])
+                self.assertEqual(moves[1]["crowded_side"], "left")
+                self.assertGreater(moves[1]["turn"], 0)
+                self.assertFalse(any(e["kind"] == "health_warning" for e in events))
+
+    def test_runner_interrupts_loot_at_full_health_and_keeps_moving_during_hits(self):
+        runner = (TextLine("Longtooth Runner", .275, .111, .99),)
+        playing = Observation("playing", (), (), 1., "06:19", False, gold=200, cache_cost=20)
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                base = Reading(zone, None, 0, 0, 0, None, (8, 0), (0, 0), 120,
+                               8, (0, 0), .7, 4, None, 10)
+                frames = [replace(base, tick=10+i*4, position=(i*2, 0)) for i in range(7)] + [None]
+                obs = [replace(playing, gold=0), replace(playing, lines=runner, health=.21),
+                       replace(playing, state="defeat", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs,
+                                          [1., .97, .73, .52, .35, .21, None],
+                                          banners=[runner, runner, runner])
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                moves = [e for e in events if e.get("fast") and e.get("action")]
+                self.assertEqual([e["step"] for e in moves], [1, 2, 3, 4, 5])
+                self.assertTrue(all(e["swarm"] and e["runner"] and e["action"] == "attack_escape"
+                                    for e in moves))
+                self.assertEqual([e["reason"] for e in events if e["kind"] == "escape_warning"], ["runner"])
+                self.assertFalse(any(e["kind"] == "cache_seek" for e in events))
+
+    def test_full_health_pack_after_level_up_interrupts_on_first_live_frame(self):
+        cards = tuple(Card(i, name, "COMMON", False, x, .54) for i, name, x in (
+            (1, "Magma Totem", .28), (2, "Lightning Bolt", .5), (3, "Searing Totem", .72)))
+        menu = Observation("level_up", (), cards, None, None, False)
+        playing = Observation("playing", (), (), 1., "01:07", False)
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root, \
+                    patch.object(run, "click_client", return_value=True):
+                base = Reading(zone, None, 0, 0, 0, None, None, (0, 0), 25,
+                               8, (0, 0), .7, 4, None, 50)
+                frames = [base, None, replace(base, tick=51), None]
+                obs = [playing, menu, replace(playing, state="victory", health=None)]
+                swarm = (TextLine("Swarm surrounds you!", .5, .347, .99),)
+                path, _ = self.run_frames(Path(root), frames, obs, [None, 1.],
+                                          picture=Mock(width=1000, height=800), banners=[swarm])
+                events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
+                self.assertEqual([e["action"] for e in events if e.get("after_choice") and e.get("swarm")],
+                                 ["attack_escape"])
+
     def test_empty_health_bar_does_not_send_another_escape_before_defeat(self):
         playing = Observation("playing", (), (), .30, "05:23", False)
         foe = Reading("Feralas", "elite", 3, 2, 1, (5, 0), None, (1, 0), 180,

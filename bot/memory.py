@@ -37,6 +37,9 @@ _DEFAULT_USER_GOALS = {
                           "Ga bij gevaar direct weg en keer terug zodra de route veilig is."),
     "group_attacks": ("Vlucht direct bij een groepsaanval, ook zonder geselecteerde elite of baas. "
                       "Onderbreek het zoeken naar kisten en behoud het gevechtsdoel."),
+    "early_escape": ("Wijk uit voor naderende groepen en een nieuw geselecteerde Longtooth Runner "
+                     "voordat de Shaman schade oploopt. Kies de vrije kant en voorkom dat hij "
+                     "terugdraait naar de achtervolgers. Houd bij nieuwe treffers langer afstand."),
     "escape_routes": ("Kies in alle zones een vrije doorgang langs groepen en obstakels. "
                       "Blijf bewegen, controleer beide flanken en voorkom rondjes bij muren en bomen."),
     "health_loss": "Neem bij snel gezondheidsverlies eerder afstand, ook bij gewone vijanden.",
@@ -46,6 +49,8 @@ _DEFAULT_USER_GOALS = {
                        "Kies bij minstens 90% gezondheid vanaf Healing Wave rang 3 extra doelwitten, "
                        "area, kortere cooldown of een achtergebleven totem boven extra genezing. "
                        "Behoud voorrang voor de genezingscooldown en voor genezing bij lage gezondheid."),
+    "magma_priority": ("Breng Magma Totem sneller naar rang 5 als Searing Totem even hoog of hoger staat. "
+                       "Bescherm genezing, extra doelwitten, area en een kortere cooldown."),
     "rerolls": ("Gebruik maximaal drie zichtbare Rerolls per run voor betere spreuken of items. "
                 "Neem voorkeursvaardigheden en gewenste sieraden direct; bewaar minstens één kans "
                 "voor een item en rol elk keuzescherm hoogstens eenmaal opnieuw."),

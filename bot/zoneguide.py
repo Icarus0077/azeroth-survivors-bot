@@ -175,6 +175,7 @@ class Guide:
     _continuous: bool = False
     _exit_direction: Point | None = None
     _exit_until: float = 0.
+    _stride: Point | None = None
 
     @classmethod
     def from_memory(cls, data: dict) -> Guide:
@@ -219,6 +220,7 @@ class Guide:
 
     def observe(self, sample: Reading | None, now: float) -> Reading | None:
         self.closing_m, self.boss_rush = 0., False
+        self._stride = None
         continuous, self._continuous = self._continuous, False
         if sample is None:
             self._exit_direction = None
@@ -270,6 +272,11 @@ class Guide:
                          kills=sample.kills+self._kill_offset, serial=sample.serial+self._serial_offset)
         if continuous and not reset and 0 <= now - last_change <= 2:
             self.closing_m, self.boss_rush = self._closing_distance(sample)
+            if self.last and sample.zone == self.last.zone and sample.tick != self.last.tick:
+                dx = sample.position[0] - self.last.position[0]
+                dy = sample.position[1] - self.last.position[1]
+                if 1.5 <= math.hypot(dx, dy) <= 2 * STEP_REACH:
+                    self._stride = unit((dx, dy))
         self._continuous = True
         self.last = sample
         self.terrain.x, self.terrain.y = sample.position
@@ -479,6 +486,12 @@ class Guide:
         # Near the outside it is cheaper to kite sideways than to keep
         # extending an outward run until a chat warning appears.
         bias = max(0., min(1., (math.hypot(*sample.position) - 30) / 14))
+        # A camera turn can make the chasing pack look like the shortest
+        # route home. Compare exits with the last measured stride as well.
+        stride = (self._stride if breakout and sample is self.last
+                  and not wall_side and not hazard.risk else None)
+        flank = hazard.melee_side or (hazard.crowded_side if breakout else None)
+        busy_side = {"left": -1, "right": 1}.get(flank, 0)
         radial = 0.
         if enemy:
             x, y = enemy
@@ -490,9 +503,11 @@ class Guide:
                 preferred = (radial*x - side*y, radial*y + side*x)
         elif hazard.melee_side == "both":
             preferred = heading
-        elif hazard.risk or hazard.melee_side:
+        elif hazard.risk or flank:
             # With no unit bearing, immediately arc to the clearer flank.
             side = 1 if hazard.safer_turn() == "D" else -1
+            if busy_side and not hazard.risk:
+                side = -busy_side
             preferred = unit((heading[0] - 2*side*heading[1], heading[1] + 2*side*heading[0]))
         elif self.outward(sample, heading):
             preferred = home
@@ -510,12 +525,12 @@ class Guide:
         wall = (1 if wall_side == "right" else -1) if wall_side and urgent else 0
         px, py = preferred
         paths = [(px*c - py*s, py*c + px*s) for c, s in ARCS]
-        if wall:
+        if wall or (breakout and busy_side and not hazard.risk):
             paths.extend((heading[0]*c - heading[1]*s, heading[1]*c + heading[0]*s)
                          for c, s in ARCS if c >= 0 and s*wall <= 0)
         if self._exit_direction:
             paths.append(self._exit_direction)
-        best, best_score = None, -math.inf
+        best, best_score = None, (False, -math.inf)
         for path in paths:
             if enemy and urgent and dot(path, enemy) > 1e-6:
                 continue
@@ -563,8 +578,8 @@ class Guide:
                 score += .5 * abs(view.right) + .25 * view.forward
             if breakout:
                 left, centre, right = hazard.lanes
-                flank = left if view.right < 0 else right
-                score -= 4 * (max(0., view.forward) * centre + abs(view.right) * flank)
+                heat = left if view.right < 0 else right
+                score -= 4 * (max(0., view.forward) * centre + abs(view.right) * heat)
                 # Break the line of a charge. Favour a moving diagonal and
                 # avoid a turn back through the enemies behind the player.
                 score -= 2 * max(0., -view.forward)
@@ -572,7 +587,9 @@ class Guide:
                     # _steer must stop and rotate for a turn over 90 degrees.
                     # Prefer an open moving exit when the scores are close.
                     score -= .9
-                if self._exit_direction and not (hazard.risk or hazard.melee_side or wall):
+                if stride:
+                    score -= 3 * max(0., -dot(path, stride))
+                if self._exit_direction and not (hazard.risk or flank or wall):
                     # Preserve a short world-space line while the view is
                     # clear. Fresh threats must outweigh the previous exit.
                     score += 1.5 * dot(path, self._exit_direction)
@@ -596,8 +613,15 @@ class Guide:
                 else:
                     toward = view.right if hazard.melee_side == "right" else -view.right
                     score -= 1.5 * max(0., toward)
-            if score > best_score:
-                best, best_score = path, score
+            # Prefer a moving exit past an occupied flank to a U-turn into
+            # the group. Mapped barriers and the locked enemy were filtered
+            # above. Never downgrade a ground warning to follow this hint.
+            clear_exit = (breakout and busy_side != 0 and not hazard.risk
+                          and hazard.ahead_red < .10 and hazard.lanes[1] < .20
+                          and view.forward >= -1e-6 and view.right * busy_side <= 1e-6)
+            rank = (clear_exit, score)
+            if rank > best_score:
+                best, best_score = path, rank
         if best is None:
             self._exit_direction = None
             return None

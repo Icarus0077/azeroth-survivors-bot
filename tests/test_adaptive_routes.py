@@ -20,6 +20,45 @@ BASE = Reading(None, None, 0, 0, 0, None, None, (0, 0), 0,
 
 
 class AdaptiveRoutes(unittest.TestCase):
+    def test_feralas_0621_does_not_turn_back_into_the_pack_after_a_camera_turn(self):
+        for zone in ZONES[1:]:
+            for sign in (-1, 1):
+                with self.subTest(zone=zone, sign=sign):
+                    guide = Guide()
+                    player = replace(BASE, zone=zone, position=(16.75*sign, -34.25), tick=255)
+                    guide.observe(player, 0)
+                    frame = guide.observe(replace(player, position=(18.25*sign, -34.25), tick=3), .4)
+                    heading = unit((-.112*sign, -.994))
+                    crowd = OrangeHazard(crowded_side="left" if sign > 0 else "right",
+                                         lanes=(0., .024, 0.))
+                    route = guide.course(frame, heading, .4, escape=True, swarm=True, hazard=crowd)
+                    self.assertGreater(route.right*sign, .3)
+                    self.assertGreaterEqual(route.forward, -1e-6)
+                    # A blocked exit still outranks the visual clue.
+                    path = (heading[0]*route.forward - heading[1]*route.right,
+                            heading[1]*route.forward + heading[0]*route.right)
+                    guide.terrain.remember(path, "A", .5, boundary=True)
+                    alternate = guide.course(frame, heading, .6, escape=True, swarm=True, hazard=crowd)
+                    if alternate:
+                        arc = (heading[0]*alternate.forward - heading[1]*alternate.right,
+                               heading[1]*alternate.forward + heading[0]*alternate.right)
+                        self.assertIsNone(guide.terrain.avoid(arc, .6))
+                    # Clutter alone never calls the player away from an ordinary route.
+                    self.assertIsNone(Guide().course(BASE, EAST, 1, hazard=crowd))
+
+    def test_escape_stride_requires_continuous_positions_and_a_fresh_tick(self):
+        guide = Guide()
+        start = replace(BASE, zone="Feralas")
+        for i, (zone, pos, tick, expected) in enumerate((
+                ("Feralas", (0, 0), 0, None), ("Feralas", (4, 0), 4, EAST),
+                ("Feralas", (5, 0), 4, None), ("Feralas", (7, 0), 10, EAST),
+                ("Duskwood", (11, 0), 15, None), ("Duskwood", (50, 0), 20, None))):
+            guide.observe(replace(start, zone=zone, position=pos, tick=tick), i*.5)
+            self.assertEqual(guide._stride, expected)
+        guide.observe(None, 3)
+        guide.observe(replace(start, zone="Duskwood", position=(53, 0), tick=29), 3.5)
+        self.assertIsNone(guide._stride)
+
     def test_far_guardian_keeps_lock_without_vetoing_inward_group_escape(self):
         # Feralas 06:21 and 06:22, mirrored to test both flanks.
         for zone in ZONES[1:]:
