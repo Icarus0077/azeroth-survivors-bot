@@ -16,6 +16,38 @@ from bot.vision import TextLine, Vision
 
 
 class EarlyEscapeTests(unittest.TestCase):
+    def test_two_small_hits_trigger_early_escape_but_a_heal_or_missing_bar_breaks_it(self):
+        for middle, delay, flee in ((.97, .5, True), (.97, 2, False), (None, .5, False),
+                                    (1., .5, False), (.99, .5, False)):
+            flight = EscapeWindow()
+            flight.damage(0, 1., False)
+            flight.damage(.5, middle, False)
+            self.assertEqual(flight.damage(.5+delay, .95, False), flee)
+            self.assertEqual(flight.surrounded(1.1), flee)
+
+    def test_skirt_nearby_totems_only_on_a_stable_forward_escape(self):
+        flight = EscapeWindow()
+        flight.warning(1, "swarm")
+        self.assertFalse(flight.can_skirt_totems(2, 1.))
+        self.assertFalse(flight.can_skirt_totems(3, .94))
+        self.assertTrue(flight.can_skirt_totems(3, .95))
+        self.assertFalse(flight.can_regroup(3, 1.))
+        flight.damage(3.1, .83, True)
+        self.assertFalse(flight.can_skirt_totems(6, 1.))
+        self.assertTrue(flight.can_skirt_totems(7.5, 1.))
+        flight.close_enemy(7.6)
+        self.assertFalse(flight.can_skirt_totems(7.7, 1.))
+
+    def test_pair_of_distant_labels_is_detected_before_either_name_grows(self):
+        image = Image.new("RGB", (864, 686), (80, 95, 35))
+        draw = ImageDraw.Draw(image)
+        for x, y in ((110, 211), (110, 222), (610, 278)):
+            for offset in range(0, 56, 8):
+                draw.rectangle((x+offset, y, x+offset+2, y+7), fill=(230, 5, 5))
+            seen = detect_orange_hazard(image)
+            self.assertEqual(seen.group, x == 610)
+            self.assertEqual(seen.melee_side, "both" if x == 610 else None)
+
     def test_runner_is_read_before_full_ocr_even_with_a_boss_warning(self):
         vision = Vision.__new__(Vision)
         vision.ocr = Mock(use_det=True, use_cls=True)

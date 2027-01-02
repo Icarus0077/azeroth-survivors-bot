@@ -126,6 +126,27 @@ class AddonTests(unittest.TestCase):
         killed = self.tick('b.state="dead" AZS_SCHEDULE={{state="dead"},{state="up"}}')
         self.assertEqual((killed.bosses,killed.kind,killed.kills), (1,"elite",2))
 
+    def test_live_boss_preempts_only_a_distant_guardian_and_never_credits_a_kill(self):
+        guard = self.tick('g=spawn("guardian",1,0,20) enemies={g} '
+                          'AZS_UNITS={{id=1,state=1,kind="guardian"}}')
+        self.assertEqual(guard.kind, "guardian")
+        self.assertEqual(self.tick('g.y=90').kind, "guardian")
+        self.assertEqual(self.tick('g.y=24 b=spawn("boss",2,4,0) more={b}').kind, "guardian")
+        self.assertEqual(self.tick('g.positionAvailable=false g.y=90').kind, "guardian")
+        boss = self.tick('g.positionAvailable=true')
+        self.assertEqual((boss.kind, boss.kills, boss.serial, boss.target),
+                         ("boss", 0, guard.serial+1, (0, -3.75)))
+        self.assertEqual(self.tick('g.y=1').kind, "boss")
+        back = self.tick('b.state="dead" AZS_SCHEDULE={{state="dead"}}')
+        self.assertEqual((back.kind, back.kills, back.bosses), ("guardian", 1, 1))
+        final = self.tick('g.y=25 more={spawn("finalBoss",3,1,1)}')
+        self.assertEqual((final.kind, final.kills), ("finalBoss", 1))
+
+    def test_distant_elite_keeps_its_lock_until_confirmed_dead(self):
+        self.tick('e=spawn("elite",1,0,-12) enemies={e}')
+        self.assertEqual(self.tick('e.y=90 more={spawn("boss",2,10,0)}').kind, "elite")
+        self.assertEqual(self.tick('e.state="dead"').kind, "boss")
+
     def test_inactive_guardian_and_wrong_map_never_override_a_chest(self):
         result = self.tick('g=spawn("guardian",1,0,-3) b=spawn("boss",2,1,1) '
                            'b.mapId=2 enemies={g,b}')

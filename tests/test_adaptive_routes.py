@@ -20,6 +20,51 @@ BASE = Reading(None, None, 0, 0, 0, None, None, (0, 0), 0,
 
 
 class AdaptiveRoutes(unittest.TestCase):
+    def test_feralas_0422_clear_tangent_moves_off_the_bank_and_away_from_the_boss(self):
+        for zone in ZONES[1:]:
+            for side in (-1, 1):
+                with self.subTest(zone=zone, side=side):
+                    player = replace(BASE, zone=zone, kind="boss", serial=2,
+                                     position=(-34.75, side*15), target=(6.25, -10.25*side),
+                                     last_totem=(3., -27.75*side), cooldown=.5)
+                    guide = Guide()
+                    heading = unit((-.99, .15*side))
+                    route = guide.course(player, heading, 1, escape=True, swarm=True)
+                    hx, hy = heading
+                    path = (route.forward*hx - route.right*hy, route.forward*hy + route.right*hx)
+                    self.assertLess(dot(player.position, path), 0)
+                    self.assertLess(dot(player.target, path), 0)
+                    guide.terrain.remember(path, "D", 1, boundary=True)
+                    retry = guide.course(player, heading, 1.1, escape=True, swarm=True)
+                    if retry:
+                        self.assertIsNone(guide.terrain.avoid(
+                            (retry.forward*hx - retry.right*hy, retry.forward*hy + retry.right*hx), 1.1))
+
+    def test_forward_arc_stays_nearer_casts_without_reversing_into_a_pack(self):
+        for zone in ZONES[1:]:
+            for side in (-1, 1):
+                with self.subTest(zone=zone, side=side):
+                    player = replace(BASE, zone=zone, last_totem=(-8, side*3), cooldown=.5, totems=50)
+                    guide = Guide()
+                    direct = guide.course(player, EAST, 1, escape=True, swarm=True)
+                    curve = guide.course(player, EAST, 2, escape=True, swarm=True, skirt_totems=True)
+                    self.assertGreaterEqual(curve.forward, .49)
+                    self.assertGreater(side*curve.right, .8)
+                    def end_distance(path):
+                        return math.dist((5*path.forward, 5*path.right), player.last_totem)
+                    self.assertLess(end_distance(curve), end_distance(direct))
+                    # Fire, a close boss and a mapped edge all overrule the cast.
+                    fire = OrangeHazard(risk=True, left=float(side < 0), right=float(side > 0),
+                                        lanes=(float(side < 0), 0., float(side > 0)))
+                    for sample, hazard in ((player, fire),
+                                           (replace(player, kind="boss", target=(0, side*9)), OrangeHazard())):
+                        flee = guide.course(sample, EAST, 3, escape=True, swarm=True,
+                                            skirt_totems=True, hazard=hazard)
+                        self.assertLessEqual(side*flee.right, 0)
+                    guide.terrain.remember((curve.forward, curve.right), "A", 4, boundary=True)
+                    safe = guide.course(player, EAST, 5, escape=True, swarm=True, skirt_totems=True)
+                    self.assertIsNone(guide.terrain.avoid((safe.forward, safe.right), 5))
+
     def test_feralas_0825_stays_in_motion_past_a_pack_with_an_elite_inland(self):
         for zone in ZONES[1:]:
             for sign in (-1, 1):

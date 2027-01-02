@@ -28,7 +28,13 @@ class GuidedFocus:
             # the boss route. Only the consecutive dead schedule rows do.
             slain = (route.next_index > previous.bosses if boss
                      else sample.kills > previous.kills)
-            if not slain:
+            # ZoneGuide 1.1 can hand over a guardian beyond 22 m to a
+            # live scheduled boss between frames. The kill count stays put.
+            handover = (previous.kind == "guardian" and sample.serial > previous.serial
+                        and sample.zone == previous.zone and route.next_index < 5
+                        and sample.bosses == route.next_index
+                        and sample.kind == ("finalBoss" if route.next_index == 4 else "boss"))
+            if not (slain or handover):
                 if (sample.serial, sample.kind) == (previous.serial, previous.kind):
                     return sample
                 # Never steer toward a substitute or reuse an old position.

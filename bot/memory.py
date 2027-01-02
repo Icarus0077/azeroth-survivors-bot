@@ -31,15 +31,18 @@ _DEFAULT_USER_GOALS = {
     "zones": "alle 13",
     "targeting": "Versla één elite of baas tegelijk. Kies pas na een bevestigde kill het volgende doel.",
     "boss_order": ("Volg in elke zone de vier getimede bazen één voor één en daarna de eindbaas. "
-                   "Maak het huidige gevecht af en onderbreek het zoeken naar kisten zodra een baas komt. "
+                   "Onderbreek het zoeken naar kisten zodra een baas komt. Laat dan een bewaker op meer "
+                   "dan 22 meter los zonder hem als verslagen te tellen. Maak een elite of baas af. "
                    "Behoud hetzelfde doel bij uitwijken of wegvallen van de positie."),
     "combat_distance": ("Houd bij aanvallen afstand van de elite of baas. "
                         "Blijf bewegen en ontwijk rode en oranje aanvallen."),
     "totems_per_run": 100,
     "totem_spacing_meters": 5,
     "totem_positioning": ("Blijf in beweging tussen recente totems en plaats ze dichter bij elkaar. "
-                          "Ga bij gevaar direct weg en keer terug zodra de route veilig is."),
+                          "Ga bij gevaar direct weg en buig bij een veilige doorgang langs de totems "
+                          "zonder terug te draaien naar de groep."),
     "group_attacks": ("Vlucht direct bij een groepsaanval, ook zonder geselecteerde elite of baas. "
+                      "Reageer al op twee kleine vijandnamen of twee snelle treffers. "
                       "Onderbreek het zoeken naar kisten en behoud het gevechtsdoel."),
     "early_escape": ("Wijk uit voor naderende groepen en een nieuw geselecteerde Longtooth Runner "
                      "voordat de Shaman schade oploopt. Kies de vrije kant en voorkom dat hij "
@@ -71,6 +74,19 @@ _DEFAULT_USER_GOALS = {
 
 # Upgrade only the exact defaults written by older versions. Keep custom goals.
 _PREVIOUS_GOALS = {
+    "boss_order": (
+        "Volg in elke zone de vier getimede bazen één voor één en daarna de eindbaas. "
+        "Maak het huidige gevecht af en onderbreek het zoeken naar kisten zodra een baas komt. "
+        "Behoud hetzelfde doel bij uitwijken of wegvallen van de positie.",
+    ),
+    "totem_positioning": (
+        "Blijf in beweging tussen recente totems en plaats ze dichter bij elkaar. "
+        "Ga bij gevaar direct weg en keer terug zodra de route veilig is.",
+    ),
+    "group_attacks": (
+        "Vlucht direct bij een groepsaanval, ook zonder geselecteerde elite of baas. "
+        "Onderbreek het zoeken naar kisten en behoud het gevechtsdoel.",
+    ),
     "spell_priority": (
         "Geef Healing Wave en een kortere cooldown voor genezing extra voorrang. "
         "Kies ook kortere cooldowns voor Magma Totem en Searing Totem.",

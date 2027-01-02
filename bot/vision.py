@@ -54,12 +54,14 @@ class AmuletSwap:
 
 def amulet_swap(lines: tuple[TextLine, ...]) -> AmuletSwap | None:
     """Only recognize the two-column, in-run amulet replacement prompt."""
-    def label(text: str, x: float, y: float) -> TextLine | None:
+    def label(text: str, x: float, y: float, shortcut: str = "") -> TextLine | None:
+        # OCR sometimes includes the small keycap in a button label.
+        allowed = (text, f"{text} {shortcut}") if shortcut else (text,)
         return next((line for line in lines if line.confidence >= .75
                      and abs(line.x - x) < .055 and abs(line.y - y) < .035
-                     and line.text.strip().casefold() == text), None)
+                     and " ".join(line.text.casefold().split()) in allowed), None)
 
-    cancel, confirm = label("cancel", .42, .736), label("confirm", .55, .736)
+    cancel, confirm = label("cancel", .42, .736, "esc"), label("confirm", .55, .736, "enter")
     if not (cancel and confirm and label("amulet", .5, .323)
             and label("worn now", .38, .467) and label("new", .62, .467)):
         return None

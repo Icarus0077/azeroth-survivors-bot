@@ -21,6 +21,71 @@ from bot.zoneguide import Reading
 
 
 class SoloRunTests(unittest.TestCase):
+    def test_pillar_on_fifth_step_of_a_pack_escape_is_not_delayed_by_ocr(self):
+        # Feralas 07:18. A stone pillar appeared on the first frame after
+        # healing from the fourth hit. The next frame showed a ground attack.
+        playing = Observation("playing", (), (), 1., "07:18", True)
+        swarm = (TextLine("Swarm surrounds you!", .5, .347, .99),)
+        open_ground, clear = BuildingEstimate(), OrangeHazard()
+        pillar = BuildingEstimate(obstacle_turn="A")
+        ring = OrangeHazard(risk=True, ring=True, near_left=.95, near_right=.69, underfoot=.35)
+        for zone in ZONE_BOSSES:
+            for hazard in (clear, ring):
+                with self.subTest(zone=zone, ring=hazard.ring), tempfile.TemporaryDirectory() as root:
+                    base = Reading(zone, "boss", 6, 5, 1, (-18, 0), None, (0, 0), 223,
+                                   4.5, (-27, 0), 4.5, 4, None, 1)
+                    frames = [replace(base, tick=1+i*5, position=(x, 0))
+                              for i, x in enumerate((0, 3, 6, 9, 12, 15, 15))] + [None]
+                    obs = [playing, replace(playing, state="defeat", health=None)]
+                    path, _ = self.run_frames(Path(root), frames, obs,
+                                              [.92, .87, .94, .88, .91, .91, None],
+                                              banners=[swarm]*3,
+                                              buildings=[open_ground]*5 + [pillar, open_ground, open_ground],
+                                              hazards=[clear]*6 + [hazard, clear])
+                    events = [json.loads(row) for row in path.with_name("events.jsonl").read_text().splitlines()]
+                    moves = [(e["step"], e["action"]) for e in events if e.get("action") and e.get("fast")]
+                    self.assertEqual(moves[-2:], [(5, "obstacle_preview"),
+                                                 (6, "orange_route" if hazard.risk else "attack_escape")])
+
+    def test_approaching_boss_keeps_evasion_fast_even_on_a_heal(self):
+        playing = Observation("playing", (), (), 1., "04:18", True)
+        swarm = (TextLine("Swarm surrounds you!", .5, .347, .99),)
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                base = Reading(zone, "boss", 2, 1, 0, None, None, (0, 0), 120,
+                               5, (0, 5), .7, 4, None, 10)
+                frames = [replace(base, tick=10+i*5, target=(-d, 0), position=(i*2, 0))
+                          for i, d in enumerate((28, 25, 22, 20, 17, 14))] + [None]
+                obs = [playing, replace(playing, state="defeat", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs, [1., .96, .89, .97, 1., None],
+                                          banners=[swarm]*3)
+                events = [json.loads(row) for row in path.with_name("events.jsonl").read_text().splitlines()]
+                moves = [e for e in events if e.get("fast") and e.get("action")]
+                self.assertEqual([e["step"] for e in moves], [1, 2, 3, 4, 5])
+                self.assertEqual([e["health"] for e in moves[-2:]], [.97, 1.])
+                self.assertTrue(all(not e["skirt_allowed"] for e in moves))
+
+    def test_follow_totem_curve_on_fresh_ticks_before_another_full_read(self):
+        playing = Observation("playing", (), (), 1., "04:12", True)
+        swarm = (TextLine("Swarm surrounds you!", .5, .347, .99),)
+        clock = [100.]
+
+        def screens():
+            yield replace(playing, lines=swarm)
+            clock[0] += 2.
+            yield playing
+            yield replace(playing, state="defeat", health=None)
+
+        base = Reading("Feralas", "boss", 2, 1, 0, (-21, 0), None, (0, 0), 120,
+                       5, (0, 6), .7, 4, None, 1)
+        frames = [replace(base, tick=1+i*5, position=(i*2, 0)) for i in range(4)] + [None]
+        with tempfile.TemporaryDirectory() as root, patch.object(run.time, "monotonic", lambda: clock[0]):
+            path, _ = self.run_frames(Path(root), frames, screens(), [1., 1., 1., None])
+            events = [json.loads(row) for row in path.with_name("events.jsonl").read_text().splitlines()]
+            moves = [e for e in events if e.get("fast") and e.get("action")]
+            self.assertEqual([e["step"] for e in moves], [1, 2])
+            self.assertTrue(all(e["skirt_allowed"] and e["turn"] > 0 for e in moves))
+
     def test_group_disappears_behind_effects_but_exit_is_checked_before_the_next_hit(self):
         playing = Observation("playing", (), (), 1., "06:19", False)
         clear = OrangeHazard()
@@ -48,19 +113,35 @@ class SoloRunTests(unittest.TestCase):
             with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
                 base = Reading(zone, None, 0, 0, 0, None, (8, 0), (0, 0), 120,
                                8, (0, 0), .7, 4, None, 10)
-                frames = [replace(base, tick=10+i*4, position=(i*2, 0)) for i in range(7)] + [None]
-                obs = [replace(playing, gold=0), replace(playing, lines=runner, health=.21),
+                frames = [replace(base, tick=10+i*4, position=(i*2, 0)) for i in range(9)] + [None]
+                obs = [replace(playing, gold=0), replace(playing, lines=runner, health=.11),
                        replace(playing, state="defeat", health=None)]
                 path, _ = self.run_frames(Path(root), frames, obs,
-                                          [1., .97, .73, .52, .35, .21, None],
+                                          [1., .97, .73, .52, .35, .21, .12, .11, None],
                                           banners=[runner, runner, runner])
                 events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
                 moves = [e for e in events if e.get("fast") and e.get("action")]
-                self.assertEqual([e["step"] for e in moves], [1, 2, 3, 4, 5])
+                self.assertEqual([e["step"] for e in moves], [1, 2, 3, 4, 5, 6, 7])
+                self.assertTrue(all(not e["skirt_allowed"] for e in moves))
                 self.assertTrue(all(e["swarm"] and e["runner"] and e["action"] == "attack_escape"
                                     for e in moves))
                 self.assertEqual([e["reason"] for e in events if e["kind"] == "escape_warning"], ["runner"])
                 self.assertFalse(any(e["kind"] == "cache_seek" for e in events))
+
+    def test_two_small_hits_before_the_banner_interrupt_loot_in_every_zone(self):
+        playing = Observation("playing", (), (), 1., "02:19", False, gold=200, cache_cost=20)
+        for zone in ZONE_BOSSES:
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                base = Reading(zone, None, 0, 0, 0, None, (6, 0), (0, 0), 30,
+                               5, (0, 6), .7, 4, None, 1)
+                frames = [replace(base, tick=i+1, position=(2*i, 0)) for i in range(3)] + [None]
+                obs = [replace(playing, gold=0), replace(playing, health=.97, gold=0),
+                       replace(playing, state="defeat", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs, [.97, .95, None])
+                events = [json.loads(row) for row in path.with_name("events.jsonl").read_text().splitlines()]
+                self.assertTrue(any(e.get("fast") and e.get("action") == "attack_escape"
+                                    and e["swarm"] and e["health"] == .95 for e in events))
+                self.assertNotIn("cache_seek", [e["kind"] for e in events])
 
     def test_full_health_pack_after_level_up_interrupts_on_first_live_frame(self):
         cards = tuple(Card(i, name, "COMMON", False, x, .54) for i, name, x in (
@@ -224,6 +305,28 @@ class SoloRunTests(unittest.TestCase):
                 self.assertFalse(any(e.get("serial") == 3 for e in events if e["kind"] == "steering"))
                 self.assertGreaterEqual(sum(e["kind"] == "foe_search" for e in events), 3)
                 self.assertEqual(json.loads(path.read_text())["bosses_defeated"], [first, schedule[1][1]])
+
+    def test_boss_takes_over_from_distant_guardian_without_phantom_kill(self):
+        for zone, schedule in ZONE_BOSSES.items():
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                # Feralas 06:33–08:07. The guardian was already over 60 m
+                # away before the second scheduled boss came into play.
+                guardian = Reading(zone, "guardian", 6, 5, 1, (19, 0), (6, 0), (0, 0), 120,
+                                   5, None, None, 4, None, 10)
+                boss = replace(guardian, kind="boss", serial=7, target=(16, 0))
+                killed = replace(boss, kind=None, target=None, kills=6, bosses=2)
+                samples = (guardian, replace(guardian, target=(62, 0)), boss, boss, killed)
+                frames = [replace(s, tick=i+1, position=(i, 0)) for i, s in enumerate(samples)] + [None]
+                playing = Observation("playing", (), (), 1., f"{schedule[1][0]:02d}:01", True,
+                                      schedule[1][1], gold=0, cache_cost=20)
+                path, _ = self.run_frames(Path(root), frames, [playing]*5 + [
+                    replace(playing, state="defeat", health=None)])
+                events = [json.loads(row) for row in path.with_name("events.jsonl").read_text().splitlines()]
+                self.assertEqual([(e["event"], e["serial"]) for e in events if e["kind"] == "foe_focus"],
+                                 [("engaged", 6), ("disengaged", 6), ("engaged", 7), ("slain", 7)])
+                self.assertTrue(any(e["kind"] == "boss_route" and e["event"] == "engaged"
+                                    and e["boss"] == schedule[1][1] for e in events))
+                self.assertEqual(json.loads(path.read_text())["confirmed_focus_kills"], 6)
 
     def test_late_elite_lock_and_counter_restart_during_the_same_boss(self):
         for zone, schedule in ZONE_BOSSES.items():
@@ -574,6 +677,18 @@ class SoloRunTests(unittest.TestCase):
             events = [json.loads(line) for line in path.with_name("events.jsonl").read_text().splitlines()]
             self.assertEqual([e["cost_before"] for e in events if e["kind"] == "cache_opened"], [86, 116])
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["cache_opened"], 2)
+
+    def test_feralas_amulet_buttons_with_fused_shortcuts_still_require_the_exact_offer(self):
+        lines = tuple(TextLine(text, x, y, .94) for text, x, y in (
+            ("AMULET", .498, .302), ("WORN NOW", .384, .446), ("NEW", .616, .447),
+            ("Medallion of Steadfast", .384, .545), ("Might", .383, .569),
+            ("The Eye of Hakkar", .616, .546), ("+5% critical strike", .616, .583),
+            ("Cancel Esc", .436, .757), ("Confirm Enter", .547, .757)))
+        swap = amulet_swap(lines)
+        eye = Card(3, "The Eye of Hakkar", "RARE", False, .72, .54)
+        self.assertEqual(swap.button(eye, lines), lines[-1])
+        self.assertIsNone(swap.button(replace(eye, name="Other Ring"), lines))
+        self.assertIsNone(amulet_swap(lines[:-1] + (replace(lines[-1], text="Confirm sale"),)))
 
     def test_confirm_only_the_matching_amulet_once_and_keep_an_equipped_favourite(self):
         cards = (Card(1, "Band of Accuria", "UNCOMMON", False, .28, .54),

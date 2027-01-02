@@ -176,8 +176,12 @@ def main() -> None:
                     guide_events = boss_route.confirm_schedule(sample.bosses)
                     sample = guided_focus.observe(sample, boss_route)
                     if locked and locked is not guided_focus.lock:
-                        log("foe_focus", event="slain", target=locked.kind, serial=locked.serial,
-                            confirmed_total=sample.kills, source="ZoneGuide")
+                        if locked.kind == "guardian" and sample.kills == locked.kills:
+                            log("foe_focus", event="disengaged", target=locked.kind, serial=locked.serial,
+                                reason="boss_instead_of_distant_guardian", source="ZoneGuide")
+                        else:
+                            log("foe_focus", event="slain", target=locked.kind, serial=locked.serial,
+                                confirmed_total=sample.kills, source="ZoneGuide")
                     guide_events += boss_route.guided_contact(sample.kind)
                     for event in guide_events:
                         log("boss_route", event=event.kind, zone=boss_route.zone,
@@ -223,7 +227,8 @@ def main() -> None:
                     danger_frames.append((captured_at, image))
                 # Walking and totem turns continue through OCR. Interrupt them
                 # as soon as the current frame shows an unsafe path.
-                incoming = fast_health is not None and guide.incoming(sample)
+                incoming = fast_health is not None and guide.incoming(
+                    sample, swarm=flight.surrounded(captured_at) or orange.group)
                 if incoming:
                     log("approach_warning", zone=sample.zone, target=sample.kind, serial=sample.serial,
                         distance_m=round(math.hypot(*sample.target), 2),
@@ -283,8 +288,8 @@ def main() -> None:
                 # immediately instead of waiting for OCR with no movement key
                 # held. Require fresh game ticks and a visible health bar for
                 # follow-ups. A pack still landing hits can take most of the
-                # health bar during one full read. Allow two extra fresh steps
-                # while losing health, then always check the whole screen.
+                # health bar during one full read. Allow two extra steps
+                # under pressure and two more for an immediate danger.
                 fresh = (sample and previous and sample.tick != previous.tick and heading
                          and fast_health is not None)
                 after_turn = last_movement_result in ("obstacle_preview", "obstacle_clearance",
@@ -296,11 +301,23 @@ def main() -> None:
                           and not movement.boundary_pending and not movement.boundary_phase)
                 pinned = bool(blocked_step is not None and not movement.walked_forward
                               and urgent and swarm and fast_health > 0)
+                skirt = not incoming and flight.can_skirt_totems(captured_at, fast_health)
+                # Check the curve before walking through a full OCR pass
+                # and overshooting the totems. Always recheck the terrain.
+                follow_arc = (skirt and fresh and not terrain_risk and not at_wall and sample.kind
+                              and sample.last_totem and sample.cooldown is not None
+                              and 2 <= math.hypot(*sample.last_totem) <= 2.5 * guide.spacing)
+                # A pillar can appear late in a breakout, even on a healing
+                # tick. Pivot now and check the new lane before pausing for
+                # text recognition. Cap the burst even if a ring persists.
+                extend_escape = (3 <= fast_dodges < 7 and urgent and swarm and fast_health > 0 and (
+                    orange.risk or (pressured and hit and fast_health <= .55)
+                    or (fast_dodges < 5 and (pressured or incoming or at_wall))
+                    or (fast_dodges < 6 and after_turn and not at_wall and not terrain_risk)))
                 quick = ((fast_dodges == 0 and (danger or (fresh and building.scenery)))
+                         or (fast_dodges < 2 and urgent and follow_arc)
                          or (fast_dodges < 3 and urgent and (danger or after_turn or pinned))
-                         or (3 <= fast_dodges < 5 and urgent and swarm and pressured and fast_health > 0)
-                         or (fast_dodges == 3 and urgent and swarm and after_turn
-                             and not at_wall and not terrain_risk and fast_health > 0))
+                         or extend_escape)
                 if (quick and (last_state == "playing" or resume_escape) and fast_health
                         and not chat_cancelled
                         and (blocked_step is None or pinned)
@@ -315,6 +332,7 @@ def main() -> None:
                     short_exit = bool(fresh and guide.short_exit(
                         sample, heading, quick_now, navigation, orange, pinned=pinned))
                     dodge = (guide.course(sample, heading, quick_now, escape=True, swarm=swarm,
+                                          skirt_totems=skirt,
                                           wall_side=building.wall_side,
                                           navigation=navigation, hazard=orange)
                              if sample and heading else None)
@@ -344,6 +362,9 @@ def main() -> None:
                         wall_side=building.wall_side, obstacle_turn=movement.visual_turn,
                         scenery=building.scenery,
                         position=sample.position if sample else None,
+                        last_totem_m=(round(math.hypot(*sample.last_totem), 2)
+                                      if sample and sample.last_totem else None),
+                        skirt_allowed=skirt,
                         distance_m=round(math.hypot(*sample.target), 2) if sample and sample.target else None,
                         timer=quick_timer,
                         zone=boss_route.zone, boss=boss_route.target if boss_route.seen else None,
@@ -739,12 +760,14 @@ def main() -> None:
                 avoidance = guide.guard(sample, heading, navigation, now)
                 course = None
                 roam_turn = None
+                skirt = not incoming and flight.can_skirt_totems(captured_at, observation.health)
                 if sample and heading:
                     roam_turn = guide.roam_turn(sample, heading)
                     retreat = (last_health is not None and last_health < RETREAT_BELOW) or (
                         movement.retreating and (last_health is None or last_health < RESUME_AT))
                     course = guide.course(sample, heading, now, retreat, escape=escape,
                                           navigation=navigation, hazard=orange, swarm=swarm,
+                                          skirt_totems=skirt,
                                           wall_side=building.wall_side,
                                           regroup=not incoming and flight.can_regroup(now, observation.health))
                 lair = None
@@ -821,6 +844,7 @@ def main() -> None:
                 if sample and movement_result in ("foe_range", "critical_retreat_range", "totem_spacing", "totem_orbit",
                                                   "roam_inward", "attack_escape", "orange_route"):
                     log("steering", action=movement_result, target=sample.kind, serial=sample.serial,
+                        skirt_allowed=skirt,
                         swarm=swarm, runner=flight.runner_visible, crowded_side=orange.crowded_side,
                         wall_side=building.wall_side, turn=round(course.right, 2) if course else None,
                         distance_m=round(math.hypot(*sample.target), 2) if sample.target else None,

@@ -1,5 +1,5 @@
 ## Interface: 11200
 ## Title: ZoneGuide
 ## Notes: Read-only solo route and totem indicators for Azeroth Survivors.
-## Version: 1.0
+## Version: 1.1
 ZoneGuide.lua

@@ -78,8 +78,9 @@ local function chests(p)
     return first,second
 end
 
--- A name or unitId can be reused. Only the exact life we engaged can
--- release the lock, even if a different health bar replaces it.
+-- Only the exact life we engaged counts as a kill. Leave a distant
+-- guardian for a live boss once it is outside the acquisition radius.
+local guardReach2 = 22*22
 local function targets(p)
     local awake, cursor, locked, boss, elite, near, page = {}
     for _,u in ipairs(AZS_UNITS or {}) do
@@ -96,7 +97,7 @@ local function targets(p)
                         if not boss or (boss.kind == "finalBoss" and e.kind == "boss") then boss = e end
                     elseif e.kind == "elite" or (e.kind == "guardian" and awake[e.unitId]) then
                         local d = distance2(p,e)
-                        if d and d <= 22*22 and (not near or d < near) then elite,near = e,d end
+                        if d and d <= guardReach2 and (not near or d < near) then elite,near = e,d end
                     end
                 end
             end
@@ -105,8 +106,13 @@ local function targets(p)
         if page.hasMore and not cursor then return nil end
     until not page.hasMore
     if run.lock then
-        if not locked or locked.state ~= "dead" then return locked end
-        run.kills = run.kills + 1
+        if not locked then return nil end
+        if locked.state == "dead" then
+            run.kills = run.kills + 1
+        else
+            local d = boss and locked.kind == "guardian" and distance2(p,locked)
+            if not d or d <= guardReach2 then return locked end
+        end
         run.lock,run.kind = nil,0
     end
     local target = boss or elite

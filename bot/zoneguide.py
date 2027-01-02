@@ -216,10 +216,13 @@ class Guide:
             return 0., False
         return min(5., .8 * speed), False
 
-    def incoming(self, sample: Reading | None) -> bool:
+    def incoming(self, sample: Reading | None, *, swarm: bool = False) -> bool:
+        # A pursuer can close another stride while the full screen is read.
+        # Recovering a little health does not make that approach disappear.
+        buffer = 2 if swarm and self.closing_m >= 2 else -3
         return bool(sample and sample is self.last and sample.target and
                     (self.boss_rush or (self.closing_m and math.hypot(*sample.target) - self.closing_m
-                                        < self.combat_range(sample) - 3)))
+                                        < self.combat_range(sample) + buffer)))
 
     def observe(self, sample: Reading | None, now: float) -> Reading | None:
         self.closing_m, self.boss_rush = 0., False
@@ -498,7 +501,8 @@ class Guide:
                retreating: bool = False, escape: bool = False, *,
                navigation: NavigationMemory | None = None,
                hazard: OrangeHazard = OrangeHazard(), regroup: bool = False,
-               swarm: bool = False, wall_side: str | None = None) -> CacheBearing | None:
+               swarm: bool = False, wall_side: str | None = None,
+               skirt_totems: bool = False) -> CacheBearing | None:
         """Choose a reachable arc without switching the locked enemy."""
         distance = math.hypot(*sample.target) if sample.target else 0
         enemy = unit(sample.target) if distance else None
@@ -517,7 +521,16 @@ class Guide:
                    and not hazard.risk and not hazard.melee_side
                    and sample.last_totem is not None and math.hypot(*sample.last_totem) <= 2.5 * self.spacing
                    and not self.outward(sample, heading) and (not enemy or projected >= desired + 2))
-        spacing = self._spacing_path(sample, heading, now) if not urgent or regroup else None
+        # During a long escape keep an open diagonal on the totem side.
+        # Only bend the route after the first burst and a clear interval.
+        # Even then, never reverse through the pursuing enemies.
+        clear_arc = (breakout and not self.boss_rush and not wall_side and not retreating
+                     and not (hazard.risk or hazard.melee_side or hazard.crowded_side)
+                     and hazard.ahead_red < .08 and max(hazard.lanes) < .15
+                     and sample.last_totem is not None
+                     and .5 <= math.hypot(*sample.last_totem) <= 6 * self.spacing
+                     and (not enemy or projected >= desired + 2))
+        spacing = self._spacing_path(sample, heading, now) if not urgent or regroup or clear_arc else None
         home = unit((-sample.position[0], -sample.position[1]))
         # This is a soft bias for *all* routes, not a fictional map boundary.
         # Near the outside it is cheaper to kite sideways than to keep
@@ -568,7 +581,12 @@ class Guide:
         cross_pack = (breakout and hazard.melee_ahead and not hazard.risk
                       and enemy is not None and projected >= desired + .8 * STEP_REACH
                       and self.outward(sample, heading))
-        if wall or cross_pack or (breakout and busy_side and not hazard.risk):
+        # Avoid spending the next screen read walking farther up a bank
+        # with a pack behind us. A tangent must still clear the locked foe.
+        near_rim = (breakout and enemy is not None and self.outward(sample, heading)
+                    and not (wall or flank or hazard.risk or hazard.ahead_red >= .08)
+                    and max(hazard.lanes) < .15)
+        if wall or cross_pack or (clear_arc and skirt_totems) or (breakout and busy_side and not hazard.risk):
             paths.extend((heading[0]*c - heading[1]*s, heading[1]*c + heading[0]*s)
                          for c, s in ARCS if c >= 0 and s*wall <= 0)
         if self._exit_direction:
@@ -597,6 +615,12 @@ class Guide:
                 # back into a pack or close the gap to a locked opponent.
                 if dot(path, heading) >= -1e-6 and not self.outward(sample, path):
                     score += 1.8 * (1 + dot(path, spacing))
+            if (clear_arc and spacing and view.forward >= .49 and not self.outward(sample, path)
+                    and (not stride or dot(path, stride) >= 0)):
+                # Favour the totem side even during a long chase when the
+                # locked opponent is more than one full stride beyond reach.
+                weight = 2.4 if skirt_totems else .85 if projected >= desired + STEP_REACH else .12
+                score += weight * (1 + dot(path, spacing))
             # Do not let a turn back to the centre send us into a boss.
             if enemy and not urgent:
                 approach = dot(path, enemy)
@@ -607,8 +631,14 @@ class Guide:
                     # Keep fighting the same unit on the totem side of
                     # its orbit, without closing into melee range.
                     score += 2.5 * dot(path, spacing)
+                elif spacing and desired + 5 < projected <= desired + STEP_REACH and approach >= 0:
+                    score += 2 * dot(path, spacing)
             inward = dot(path, home)
             score += bias * ((1.7 if urgent else 2.5) * inward + min(0., inward))
+            if near_rim and inward < 0:
+                # Prefer even a short pivot when walking straight outwards
+                # would leave no room to evade the next hit.
+                score -= 2 + 3 * abs(inward)
             if urgent and enemy:
                 # With a boss on the inside, both tangents can be safe.
                 # Prefer continuing past it to turning back through the pack.

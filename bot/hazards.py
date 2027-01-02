@@ -84,15 +84,30 @@ class EscapeWindow:
     direct_until: float = float("-inf")
     swarm_until: float = float("-inf")
     previous_health: float | None = None
+    last_drop: tuple[float, float] | None = None
+    straight_until: float = float("-inf")
 
     def damage(self, now: float, health: float | None, hit: bool) -> bool:
         """Report falling health during a breakout or with a Runner selected."""
-        falling = health is not None and self.previous_health is not None and health < self.previous_health - .01
+        drop = (self.previous_health - health
+                if health is not None and self.previous_health is not None else 0.)
+        falling = drop > .01 + 1e-9
+        # Two smaller hits in a row can arrive before the first legible
+        # pack banner. A heal, missing bar or long gap breaks the sequence.
+        small_hit = falling and not hit and drop < RAPID_LOSS
+        volley = (small_hit and self.last_drop is not None and 0 < now - self.last_drop[0] <= 1.6
+                  and drop + self.last_drop[1] >= .05 - 1e-9)
+        self.last_drop = (now, drop) if small_hit else None
         self.previous_health = health
+        if volley and not self.surrounded(now):
+            self.warning(now, "swarm")
+        if falling:
+            self.straight_until = max(self.straight_until, now + 1.5)
         if health is not None and (hit or health < RETREAT_BELOW):
             duration = 6 if health <= .55 else 4 if hit else 2.5
             self.until = max(self.until, now + duration)
             self.direct_until = max(self.direct_until, now + duration)
+            self.straight_until = max(self.straight_until, now + duration)
         if health is not None and (now < self.swarm_until or self.runner_visible) and (hit or falling):
             # A pack remains dangerous after its banner disappears. Keep
             # choosing a breakout path while it is still landing hits.
@@ -104,6 +119,7 @@ class EscapeWindow:
     def close_enemy(self, now: float) -> None:
         self.until = max(self.until, now + 2.5)
         self.direct_until = max(self.direct_until, now + 1.5)
+        self.straight_until = max(self.straight_until, now + 1.5)
 
     def observe_alerts(self, now: float, lines: tuple[TextLine, ...], *,
                        quick: bool = False) -> str | None:
@@ -132,10 +148,12 @@ class EscapeWindow:
             # Start opening a path as the pack approaches, before the next
             # hit. A later reinforcement banner must not shorten a breakout.
             duration = {"swarm": 6, "reinforcements": 4, "runner": 3}[reason]
+            self.straight_until = max(self.straight_until, now + 1.5)
             self.swarm_until = max(self.swarm_until, now + duration)
             self.direct_until = max(self.direct_until, self.swarm_until)
         elif reason:
             duration = 6 if reason == "last_stand" else 4
+            self.straight_until = max(self.straight_until, now + duration)
             self.until = max(self.until, now + duration)
             self.direct_until = max(self.direct_until, now + (6 if reason == "last_stand" else 1.5))
 
@@ -144,6 +162,11 @@ class EscapeWindow:
 
     def surrounded(self, now: float) -> bool:
         return now < self.swarm_until
+
+    def can_skirt_totems(self, now: float, health: float | None) -> bool:
+        """A forward curve is safe sooner than turning back after a swarm."""
+        return (self.surrounded(now) and now >= self.straight_until
+                and health is not None and health >= RESUME_AT)
 
     def can_regroup(self, now: float, health: float | None) -> bool:
         """A healed player may curve toward nearby casts after a warning fades."""
@@ -195,14 +218,14 @@ def _enemy_labels(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> tuple
     labels = []
     sides = set()
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(rows)[2][1:]:
-        if not (10 <= h <= 62 and w >= max(58, 3 * h)):
+        if not (8 <= h <= 62 and w >= max(48, 3 * h)):
             continue
         # Reject solid attacks, red beams and broad spell effects.
         letters = ink[y:y+h, x:x+w]
         if not .055 < letters.mean() < .48:
             continue
         glyphs = np.count_nonzero(cv2.connectedComponentsWithStats(letters)[2][1:, 3] >= h * .3)
-        if glyphs < (5 if h < 14 or w < 72 else 3):
+        if glyphs < (6 if h < 10 or w < 58 else 5 if h < 14 or w < 72 else 3):
             continue
         centre = x + w / 2
         location = "left" if centre < 380 else "right" if centre > 484 else "centre"
