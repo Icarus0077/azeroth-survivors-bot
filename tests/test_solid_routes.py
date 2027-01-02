@@ -25,6 +25,49 @@ LOG = Reading("Feralas", None, 0, 0, 0, None, (18, 7), (21.75, -10.25),
 
 
 class SolidRoutes(unittest.TestCase):
+    def test_short_exit_from_feralas_turn_loop_keeps_edges_and_attacks_blocked(self):
+        heading = (-.67, -.74)
+        clear = OrangeHazard()
+        for zone in ZONES[1:]:
+            with self.subTest(zone=zone):
+                guide, nav = Guide(), NavigationMemory()
+                foe = replace(LOG, zone=zone, kind="boss", serial=7, bosses=1,
+                              target=(6.5, -3), position=(-.25, 4.25))
+                guide.terrain.x, guide.terrain.y = -5.75, -1.75
+                guide.terrain.remember((0, 1), "A", 0)
+                a = guide.observe(foe, 1)
+                self.assertIsNotNone(guide.guard(a, heading, nav, 1))
+                self.assertFalse(guide.short_exit(a, heading, 1, nav, clear, pinned=True))
+                b = guide.observe(replace(foe, tick=90), 3)
+                self.assertTrue(guide.short_exit(b, heading, 3, nav, clear, pinned=True))
+                self.assertFalse(guide.short_exit(b, (1, 0), 3, nav, clear, pinned=False))
+                for threat in (OrangeHazard(risk=True), OrangeHazard(melee_side="centre"),
+                               OrangeHazard(lanes=(0., .4, 0.)), OrangeHazard(ahead_red=.2)):
+                    self.assertFalse(guide.short_exit(b, heading, 3, nav, threat, pinned=False))
+                nav.remember(heading, "D", 3, boundary=True)
+                self.assertFalse(guide.short_exit(b, heading, 3, nav, clear, pinned=False))
+                nav.reset()
+                guide.terrain.remember(heading, "A", 3)
+                self.assertFalse(guide.short_exit(b, heading, 3, nav, clear, pinned=False))
+                c = guide.observe(replace(foe, tick=100, position=(-3, 5)), 4)
+                self.assertFalse(guide.short_exit(c, heading, 4, nav, clear, pinned=False))
+
+    def test_short_exit_releases_w_before_another_read_and_rechecks_terrain(self):
+        for kwargs in ({}, {"building": WALL}, {"water": WaterEstimate(True, 0, .8, 0, 0)},
+                       {"orange": OrangeHazard(risk=True)}, {"outward": True},
+                       {"avoidance": Avoidance((-1, 0), True, "A")}):
+            move, keys = Movement(1), Mock()
+            options = {"water": DRY, **kwargs}
+            with self.subTest(kwargs=kwargs), patch.object(move, "_wait", return_value=None):
+                action = move.step(keys, False, cache=CHEST, focus_enemy=True, heading=(1, 0),
+                                   escape=True, guided=True, short_exit=True, **options)
+                if kwargs:
+                    self.assertNotEqual(action, "obstacle_exit")
+                else:
+                    self.assertEqual(action, "obstacle_exit")
+                    keys.hold.assert_called_once_with(VK["W"])
+                    keys.release.assert_called_once_with(VK["W"])
+
     def test_second_blocked_approach_at_log_jumps_once_in_each_zone(self):
         for zone in ZONES[1:]:
             guide, move, keys = Guide(), Movement(1), Mock()

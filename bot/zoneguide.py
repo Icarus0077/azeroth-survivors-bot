@@ -169,6 +169,9 @@ class Guide:
     _stall_origin: Point | None = None
     _stall_at: float = float("-inf")
     _stall_tick: int | None = None
+    _pivot_origin: Point | None = None
+    _pivot_at: float = float("-inf")
+    _pivot_count: int = 0
     cautious_zones: frozenset[str] = frozenset()
     closing_m: float = 0.
     boss_rush: bool = False
@@ -244,6 +247,10 @@ class Guide:
         reset = reset_target or reset_position or reset_casts
         if self.last and (reset or self.last.zone != sample.zone):
             self._exit_direction = None
+            self._pivot_origin = None
+        if self._pivot_origin is not None and (
+                now - self._pivot_at > 6 or math.dist(sample.position, self._pivot_origin) >= 2.5):
+            self._pivot_origin = None
         if self.last and reset:
             # On the first packet of a restarted HUD the active group is
             # included again. Use it as the new baseline, not as fresh casts.
@@ -251,6 +258,14 @@ class Guide:
             if reset_target:
                 self._kill_offset = self.last.kills
                 self._serial_offset = self.last.serial
+                # The first lock after a HUD restart can be the very same
+                # scheduled boss. Retain its identity but use fresh positions.
+                # A changed schedule row or a different kind is a new life.
+                if (sample.serial == 1 and sample.kills == 0 and sample.zone
+                        and sample.kind in ("boss", "finalBoss")
+                        and (sample.zone, sample.kind, sample.bosses)
+                        == (self.last.zone, self.last.kind, self.last.bosses)):
+                    self._serial_offset -= 1
             self.terrain.reset()
             self.casts.clear()
             self.bypass_position = None
@@ -294,6 +309,28 @@ class Guide:
             repeated = True
         self._stall_at, self._stall_tick = now, sample.tick
         return repeated
+
+    def short_exit(self, sample: Reading, heading: Point, now: float,
+                   navigation: NavigationMemory, hazard: OrangeHazard, *, pinned: bool) -> bool:
+        """Check a short opening after repeated pivots in the same small area."""
+        if pinned:
+            if self._pivot_origin is None:
+                self._pivot_origin = sample.position
+                self._pivot_count = 0
+            self._pivot_count += 1
+            self._pivot_at = now
+        if (self._pivot_origin is None or self._pivot_count < 2 or now - self._pivot_at > 6
+                or hazard.risk or hazard.melee_side or hazard.ahead_red >= .08
+                or hazard.lanes[1] >= .15 or self.outward(sample, heading)):
+            return False
+        if sample.kind and (not sample.target or dot(sample.target, heading) >= 0):
+            return False
+        if navigation.avoid(heading, now, nearby_edges_only=True):
+            return False
+        # A normal stride plus the full screen read covers about nine metres.
+        # A short tap releases W before that read. Keep at least four metres
+        # clear past the tap, without shrinking the zone-edge margin.
+        return not self.terrain.avoid(heading, now, short_step=True)
 
     def needs_totems(self, seconds: int, duration: int) -> bool:
         if self.last is None:
@@ -525,17 +562,27 @@ class Guide:
         wall = (1 if wall_side == "right" else -1) if wall_side and urgent else 0
         px, py = preferred
         paths = [(px*c - py*s, py*c + px*s) for c, s in ARCS]
-        if wall or (breakout and busy_side and not hazard.risk):
+        # A distant target on the inside can otherwise force a stationary
+        # U-turn when a pack blocks the lane near the edge. Allow a moving
+        # diagonal only if a full stride preserves the combat buffer.
+        cross_pack = (breakout and hazard.melee_ahead and not hazard.risk
+                      and enemy is not None and projected >= desired + .8 * STEP_REACH
+                      and self.outward(sample, heading))
+        if wall or cross_pack or (breakout and busy_side and not hazard.risk):
             paths.extend((heading[0]*c - heading[1]*s, heading[1]*c + heading[0]*s)
                          for c, s in ARCS if c >= 0 and s*wall <= 0)
         if self._exit_direction:
             paths.append(self._exit_direction)
         best, best_score = None, (False, -math.inf)
         for path in paths:
-            if enemy and urgent and dot(path, enemy) > 1e-6:
-                continue
             view = relative(path, heading)
             if wall and view.right * wall > 1e-6:
+                continue
+            diagonal = (cross_pack and .1 <= view.forward <= .6
+                        and not self.outward(sample, path)
+                        and hazard.lanes[0 if view.right < 0 else 2] < hazard.lanes[1]
+                        and projected - STEP_REACH * dot(path, enemy) >= desired)
+            if enemy and urgent and dot(path, enemy) > 1e-6 and not diagonal:
                 continue
             if self._blocked(path, now, navigation):
                 continue
@@ -619,7 +666,7 @@ class Guide:
             clear_exit = (breakout and busy_side != 0 and not hazard.risk
                           and hazard.ahead_red < .10 and hazard.lanes[1] < .20
                           and view.forward >= -1e-6 and view.right * busy_side <= 1e-6)
-            rank = (clear_exit, score)
+            rank = (clear_exit or diagonal, score)
             if rank > best_score:
                 best, best_score = path, rank
         if best is None:

@@ -105,6 +105,7 @@ class BossRoute:
     due_announced: bool = False
     repeat_index: int | None = None
     repeat_notice_visible: bool = False
+    notice_visible: bool = False
     last_defeat_seconds: dict[int, int] = field(default_factory=dict)
 
     @property
@@ -125,7 +126,7 @@ class BossRoute:
 
     @property
     def due(self) -> bool:
-        if self.repeat_index is not None:
+        if self.repeat_index is not None or self.seen:
             return True
         if self.current is None:
             return False
@@ -139,11 +140,28 @@ class BossRoute:
                 events.append(BossEvent("defeated", self.current, self.next_index + 1))
                 self.last_defeat_seconds[self.next_index] = self.seconds
                 self.next_index += 1
-            self.seen = self.due_announced = False
+            self.seen = self.due_announced = self.notice_visible = False
         return tuple(events)
 
+    def guided_contact(self, kind: str | None) -> tuple[BossEvent, ...]:
+        """A live ZoneGuide lock can arrive before the next full clock read."""
+        if self.seen or not self.current or kind != ("finalBoss" if self.next_index == 4 else "boss"):
+            return ()
+        events = []
+        if not self.due_announced:
+            events.append(BossEvent("due", self.current, self.target_number))
+        self.due_announced = self.seen = True
+        events.append(BossEvent("engaged", self.current, self.target_number))
+        return tuple(events)
+
+    def centre_defeat(self, lines: tuple[TextLine, ...]) -> bool:
+        """Only the live central banner can replace missing schedule data."""
+        return bool(self.target and any(.2 < line.x < .8 and .2 < line.y < .6
+                                        and _defeat_notice(self.target, line.text) for line in lines))
+
     def update(self, *, lines: tuple[TextLine, ...], seconds: int,
-               bar_visible: bool, bar_name: str | None) -> tuple[BossEvent, ...]:
+               bar_visible: bool, bar_name: str | None,
+               guided: bool = False, busy: bool = False) -> tuple[BossEvent, ...]:
         self.seconds = max(self.seconds, seconds)
         events: list[BossEvent] = []
 
@@ -154,7 +172,8 @@ class BossRoute:
                     for index, (_, boss) in enumerate(schedule):
                         if _name_matches(boss, bar_name):
                             self.zone = zone
-                            self.next_index = index
+                            if not guided:
+                                self.next_index = index
                             break
                     if self.zone is not None:
                         break
@@ -164,19 +183,26 @@ class BossRoute:
         if self.zone is None:
             return tuple(events)
 
+        # A banner tells us who is on screen, not which enemy the guide is
+        # following. The live lock and the schedule settle that on every
+        # frame, including quick dodges. Never override them with old chat.
+        if guided:
+            if self.due and not self.due_announced:
+                self.due_announced = True
+                events.append(BossEvent("due", self.target, self.target_number))
+            return tuple(events)
+
         current = self.current
         current_spawn = (ZONE_BOSSES[self.zone][self.next_index][0] * 60
                          if current else None)
-        current_centre_defeat = bool(
-            current and current_spawn is not None and self.seconds >= current_spawn - 20
-            and any(.2 < line.y < .6 and _defeat_notice(current, line.text)
-                    for line in lines))
+        current_centre_defeat = bool(self.repeat_index is None and current_spawn is not None
+                                     and self.seconds >= current_spawn - 20 and self.centre_defeat(lines))
 
         # Finish an engaged boss before switching to one that has returned.
         # A different nameplate can briefly replace the current one while the
         # current boss is still alive. Keep searching for the locked target.
         # A return can take priority before the next scheduled boss is engaged.
-        if (self.repeat_index is None and not current_centre_defeat
+        if (self.repeat_index is None and not current_centre_defeat and not busy
                 and not (self.due and self.seen)
                 and bar_visible and bar_name):
             for index in range(min(self.next_index, 4)):
@@ -195,8 +221,7 @@ class BossRoute:
             boss = ZONE_BOSSES[self.zone][index][1]
             evidence = _kill_evidence(boss, lines, seen=True,
                                       bar_visible=bar_visible, bar_name=bar_name)
-            centre_notice = any(.2 < line.y < .6 and _defeat_notice(boss, line.text)
-                                for line in lines)
+            centre_notice = self.centre_defeat(lines)
             fresh_notice = centre_notice or (evidence and not self.repeat_notice_visible)
             self.repeat_notice_visible = evidence
             if fresh_notice:
@@ -217,12 +242,16 @@ class BossRoute:
         # A stale chat line from before this encounter must not count. A new
         # centre-screen defeat notice can still confirm a kill if the health
         # bar was hidden by effects throughout the fight.
-        if self.seconds >= spawn - 20 and (self.seen or current_centre_defeat) and _kill_evidence(
-                boss, lines, seen=self.seen, bar_visible=bar_visible, bar_name=bar_name):
+        notice = _kill_evidence(boss, lines, seen=self.seen,
+                                bar_visible=bar_visible, bar_name=bar_name)
+        fresh = current_centre_defeat or (self.seen and notice and not self.notice_visible
+                                          and not self.visible(bar_visible, bar_name))
+        self.notice_visible = notice
+        if self.seconds >= spawn - 20 and fresh:
             events.append(BossEvent("defeated", boss, self.next_index + 1))
             self.last_defeat_seconds[self.next_index] = self.seconds
             self.next_index += 1
-            self.seen = False
+            self.seen = self.notice_visible = False
             self.due_announced = False
             boss = self.current
             if boss is None:
@@ -231,7 +260,7 @@ class BossRoute:
         if self.due and not self.due_announced:
             self.due_announced = True
             events.append(BossEvent("due", boss, self.next_index + 1))
-        if (self.due and not self.seen and bar_visible and bar_name
+        if (self.due and not self.seen and not busy and bar_visible and bar_name
                 and _name_matches(boss, bar_name)):
             self.seen = True
             events.append(BossEvent("engaged", boss, self.next_index + 1))

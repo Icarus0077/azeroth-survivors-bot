@@ -11,7 +11,7 @@ from bot.keyboard import VK
 from bot.minimap import CacheBudget
 from bot.movement import Movement
 from bot.terrain import WaterEstimate
-from bot.zoneguide import ARCS, Guide, Reading, ZONES, dot, unit
+from bot.zoneguide import ARCS, Guide, Reading, STEP_REACH, ZONES, dot, unit
 
 
 EAST = (1, 0)
@@ -20,6 +20,42 @@ BASE = Reading(None, None, 0, 0, 0, None, None, (0, 0), 0,
 
 
 class AdaptiveRoutes(unittest.TestCase):
+    def test_feralas_0825_stays_in_motion_past_a_pack_with_an_elite_inland(self):
+        for zone in ZONES[1:]:
+            for sign in (-1, 1):
+                with self.subTest(zone=zone, sign=sign):
+                    guide = Guide(cautious_zones=frozenset([zone]))
+                    heading = unit((-.396, .918*sign))
+                    a = replace(BASE, zone=zone, position=(-42., 9.*sign), tick=2,
+                                kind="elite", serial=10, target=(31., 16.*sign))
+                    guide.observe(a, 0)
+                    b = guide.observe(replace(a, tick=10, target=(24.5, 13.*sign)), .8)
+                    lanes = (.35, .524, .168)
+                    crowd = OrangeHazard(melee_side="centre", lanes=lanes[::sign])
+                    self.assertTrue(guide.outward(b, heading))
+                    route = guide.course(b, heading, .8, escape=True, swarm=True, hazard=crowd)
+                    self.assertGreater(route.forward, 0)
+                    self.assertLess(route.right*sign, -.7)
+
+                    def world(r):
+                        x, y = heading
+                        return r.forward*x - r.right*y, r.right*x + r.forward*y
+
+                    path = world(route)
+                    self.assertFalse(guide.outward(b, path))
+                    distance = math.hypot(*b.target) - guide.closing_m - STEP_REACH*dot(path, unit(b.target))
+                    self.assertGreaterEqual(distance, guide.combat_range(b))
+                    self.assertEqual(guide.last.serial, 10)
+                    for target, hazard in (((7., 4.*sign), crowd), (b.target, replace(crowd, risk=True))):
+                        alternate = guide.course(replace(b, target=target), heading, .9, escape=True,
+                                                 swarm=True, hazard=hazard)
+                        if alternate:
+                            self.assertLessEqual(dot(world(alternate), target), 1e-6)
+                    guide.terrain.remember(path, "D", 1, boundary=True)
+                    alternate = guide.course(b, heading, 1., escape=True, swarm=True, hazard=crowd)
+                    if alternate:
+                        self.assertIsNone(guide.terrain.avoid(world(alternate), 1))
+
     def test_feralas_0621_does_not_turn_back_into_the_pack_after_a_camera_turn(self):
         for zone in ZONES[1:]:
             for sign in (-1, 1):

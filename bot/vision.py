@@ -31,6 +31,50 @@ class Card:
 
 
 @dataclass(frozen=True)
+class AmuletSwap:
+    worn: Card
+    new: Card
+    cancel: TextLine
+    confirm: TextLine
+
+    def button(self, selected: Card, lines: tuple[TextLine, ...]) -> TextLine | None:
+        # Treasure cards can show only the first line of the full item name.
+        prefix = selected.name.casefold().strip()
+        if len(prefix) < 4 or not self.new.name.casefold().startswith(prefix):
+            return None
+        current = PREFERRED_JEWELRY.get(preferred_jewelry(self.worn), 0)
+        offered = PREFERRED_JEWELRY.get(preferred_jewelry(self.new), 0)
+        if current != offered:
+            return self.confirm if offered > current else self.cancel
+        # Compare the actual worn item, including the player's favourite
+        # amulets. Ignore the rarity of the dimmed cards behind the prompt.
+        best = choose_treasure((self.worn, self.new), lines)
+        return self.confirm if best == self.new else self.cancel
+
+
+def amulet_swap(lines: tuple[TextLine, ...]) -> AmuletSwap | None:
+    """Only recognize the two-column, in-run amulet replacement prompt."""
+    def label(text: str, x: float, y: float) -> TextLine | None:
+        return next((line for line in lines if line.confidence >= .75
+                     and abs(line.x - x) < .055 and abs(line.y - y) < .035
+                     and line.text.strip().casefold() == text), None)
+
+    cancel, confirm = label("cancel", .42, .736), label("confirm", .55, .736)
+    if not (cancel and confirm and label("amulet", .5, .323)
+            and label("worn now", .38, .467) and label("new", .62, .467)):
+        return None
+
+    def item(number: int, x: float) -> Card:
+        name = " ".join(line.text.strip() for line in sorted(lines, key=lambda l: l.y)
+                        if abs(line.x - x) < .085 and .54 < line.y < .60
+                        and line.confidence >= .7 and "%" not in line.text)
+        return Card(number, name, "UNKNOWN", False, x, .56)
+
+    worn, new = item(1, .38), item(2, .62)
+    return AmuletSwap(worn, new, cancel, confirm) if worn.name and new.name else None
+
+
+@dataclass(frozen=True)
 class Observation:
     state: str
     lines: tuple[TextLine, ...]
@@ -41,6 +85,7 @@ class Observation:
     priority_name: str | None = None
     gold: int | None = None
     cache_cost: int | None = None
+    swap: AmuletSwap | None = None
 
 
 CARD_CENTERS = (0.175, 0.39, 0.61, 0.825)
@@ -199,6 +244,7 @@ class Vision:
         menu_title = " ".join(line.text.upper() for line in lines if 0.3 < line.x < 0.7 and 0.17 < line.y < 0.31).replace("8", "S")
         menu_tabs = " ".join(line.text.upper() for line in lines if 0.2 < line.x < 0.7 and 0.245 < line.y < 0.30)
         sidebar = {line.text.strip().upper() for line in lines if line.x < .18 and line.y < .25}
+        swap = amulet_swap(tuple(lines)) if "AMULET" in joined else None
         if "CODEX" in sidebar or ("ODEX" in sidebar and "NIEUWE CHAT" in sidebar):
             state = "occluded"
         elif "PRESS ESCAPE TO RESUME" in joined or (
@@ -218,6 +264,8 @@ class Vision:
             term in menu_tabs for term in ("CHARACTER", "COLLECTION", "TALENTS")
         ):
             state = "main_menu"
+        elif swap:
+            state = "amulet_swap"
         elif "LEVEL UP" in headline:
             state = "level_up"
         elif ((re.search(r"\bTREASURE\b", headline)
@@ -266,7 +314,7 @@ class Vision:
         gold, cache_cost = hud_cache_budget(lines_tuple) if state in ("playing", "ready") else (None, None)
         return Observation(state, lines_tuple, cards, health,
                            timer, active, priority_foe_name(lines_tuple) if active else None,
-                           gold, cache_cost)
+                           gold, cache_cost, swap)
 
     def _read_bonus(self, image: Image.Image, card: Card, *,
                     totem_column: str | None = None) -> tuple[TextLine, ...]:

@@ -188,7 +188,7 @@ class Movement:
              lair: CacheBearing | None = None, escape: bool = False,
              roam_turn: str | None = None, outward: bool = False,
              repeated_stall: bool = False, near_totems: bool = False,
-             preview_stall: bool = False) -> str:
+             preview_stall: bool = False, short_exit: bool = False) -> str:
         now = time.monotonic()
         previous_turn, self.totem_turn = self.totem_turn, None
         follow_reverse = now < self.retreat_reverse_until
@@ -339,6 +339,17 @@ class Movement:
             return self._pulse(keyboard, "W", .45, "shore_escape")
         self.shore_direction = None
         under_attack = escape or self.retreating or orange.risk
+        if (short_exit and guided and heading and not (building.wall_side or building.obstacle_turn
+                or inland is not None or outward or boundary_message or self.boundary_pending
+                or self.boundary_phase or (avoidance and avoidance.boundary)
+                or self.obstacle_pending or self.obstacle_phase or obstacle_stall
+                or orange.risk or orange.melee_side or self.orange_phase == "blocked_turn")):
+            # Walk into the checked opening only briefly. Release before the
+            # next capture instead of walking through an entire OCR pass.
+            self.visual_turn = None
+            self.visual_steps = 0
+            self.walked_forward = True
+            return self._pulse(keyboard, "W", .24, "obstacle_exit")
         wall_turn = None
         if building.wall_side and (under_attack or building.obstacle_turn or preview_stall):
             wall_turn = "A" if building.wall_side == "right" else "D"

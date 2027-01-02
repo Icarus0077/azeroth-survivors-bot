@@ -18,7 +18,7 @@ from bot.bosses import BossRoute, ZONE_BOSSES
 from bot.cdp import CdpSession, DEFAULT_PROFILE
 from bot.keyboard import GameKeyboard, VK
 from bot.equipment_flow import equip_after_run
-from bot.focus import FoeFocus
+from bot.focus import FoeFocus, GuidedFocus
 from bot.game_clock import GameClock
 from bot.hazards import (EscapeWindow, HealthWindow, RESUME_AT, RETREAT_BELOW,
                          detect_orange_hazard)
@@ -78,6 +78,7 @@ def main() -> None:
     guide = Guide.from_memory(memory.data)
     water_stall_tracker = WaterStallTracker()
     foe_focus = FoeFocus()
+    guided_focus = GuidedFocus()
     boss_route = BossRoute()
     game_clock = GameClock(max_seconds=min(args.max_seconds, 45 * 60))
     activate_game_window(hwnd)
@@ -94,6 +95,8 @@ def main() -> None:
     level_up_since = 0.0
     known_spells: set[str] = set()
     known_items: set[str] = set()
+    pending_treasure = None
+    declined_items: set[str] = set()
     rerolls = Rerolls()
     last_health: float | None = None
     health_window = HealthWindow()
@@ -169,10 +172,19 @@ def main() -> None:
                     if previous is None or sample.totems != previous.totems:
                         log("totems", estimated=sample.totems, goal=guide.goal,
                             last_gap_m=sample.last_gap, spacing_goal_m=guide.spacing)
-                    if previous and sample.kills > previous.kills:
-                        log("foe_focus", event="slain", target=previous.kind, serial=previous.serial,
+                    locked = guided_focus.lock
+                    guide_events = boss_route.confirm_schedule(sample.bosses)
+                    sample = guided_focus.observe(sample, boss_route)
+                    if locked and locked is not guided_focus.lock:
+                        log("foe_focus", event="slain", target=locked.kind, serial=locked.serial,
                             confirmed_total=sample.kills, source="ZoneGuide")
-                    if sample.kind and (not previous or sample.serial != previous.serial):
+                    guide_events += boss_route.guided_contact(sample.kind)
+                    for event in guide_events:
+                        log("boss_route", event=event.kind, zone=boss_route.zone,
+                            boss=event.boss, number=event.number, source="ZoneGuide",
+                            timer=(f"{last_game_seconds // 60:02d}:{last_game_seconds % 60:02d}"
+                                   if last_game_seconds else None), clock_source="last_read")
+                    if sample.kind and locked is not guided_focus.lock:
                         log("foe_focus", event="engaged", target=sample.kind, serial=sample.serial,
                             source="ZoneGuide")
                 heading = map_heading(image)
@@ -186,7 +198,7 @@ def main() -> None:
                 # The first live frame after choosing a card is often the
                 # only chance to get clear of melee. The dimmed menu has
                 # neither a live ZoneGuide tick nor a readable health bar.
-                after_choice = bool(last_state in ("level_up", "treasure")
+                after_choice = bool(last_state in ("level_up", "treasure", "amulet_swap")
                                     and last_click >= level_up_since and heading and sample
                                     and previous and sample.zone == previous.zone
                                     and sample.tick != previous.tick)
@@ -300,6 +312,8 @@ def main() -> None:
                     quick_timer = (f"{last_game_seconds // 60:02d}:{last_game_seconds % 60:02d}"
                                    if last_game_seconds else None)
                     guard = guide.guard(sample, heading, navigation, quick_now)
+                    short_exit = bool(fresh and guide.short_exit(
+                        sample, heading, quick_now, navigation, orange, pinned=pinned))
                     dodge = (guide.course(sample, heading, quick_now, escape=True, swarm=swarm,
                                           wall_side=building.wall_side,
                                           navigation=navigation, hazard=orange)
@@ -312,7 +326,7 @@ def main() -> None:
                         log("melee_warning", side=orange.melee_side, group=orange.group, fast=True,
                             health=last_health, zone=boss_route.zone, game_seconds=last_game_seconds)
                     quick_result = movement.step(keyboard, False, water, None, building,
-                                                 preview_stall=pinned,
+                                                 preview_stall=pinned, short_exit=short_exit,
                                                  orange=orange, health=last_health, heading=heading,
                                                  course=dodge, escape=incoming or flight.active(quick_now),
                                                  outward=outward,
@@ -332,7 +346,7 @@ def main() -> None:
                         position=sample.position if sample else None,
                         distance_m=round(math.hypot(*sample.target), 2) if sample and sample.target else None,
                         timer=quick_timer,
-                        zone=boss_route.zone, boss=boss_route.target if boss_route.due else None,
+                        zone=boss_route.zone, boss=boss_route.target if boss_route.seen else None,
                         ring=orange.ring, ahead_red=round(orange.ahead_red, 2),
                         left=round(orange.left, 2), near_left=round(orange.near_left, 2),
                         underfoot=round(orange.underfoot, 2), right=round(orange.right, 2),
@@ -357,7 +371,7 @@ def main() -> None:
                 chat_cancelled = False
                 if observation.state != "playing":
                     health_window.reset()
-                    if observation.state not in ("level_up", "treasure"):
+                    if observation.state not in ("level_up", "treasure", "amulet_swap"):
                         flight = EscapeWindow()
                     progress.reset()
                     last_position = None
@@ -385,6 +399,8 @@ def main() -> None:
                 if observation.state == "playing" and (observation.timer is not None or (
                         observation.gold is not None and observation.cache_cost is not None)):
                     cache_recorded = False
+                    pending_treasure = None
+                    declined_items.clear()
                 if observation.state == "playing" and observation.gold is not None and observation.cache_cost is not None:
                     cache_budget.observe(observation.gold, observation.cache_cost, now)
                     affordable = cache_budget.affordable(now)
@@ -394,11 +410,22 @@ def main() -> None:
                         last_cache_affordable = affordable
                 game_clock.update(observation.timer, now)
                 last_game_seconds = game_clock.seconds
-                boss_events = boss_route.confirm_schedule(sample.bosses) if sample else ()
-                boss_events += boss_route.update(
+                boss_events = boss_route.update(
                     lines=observation.lines, seconds=last_game_seconds,
                     bar_visible=observation.boss_active,
-                    bar_name=observation.priority_name)
+                    bar_name=observation.priority_name, guided=bool(sample or guided_focus.lock),
+                    busy=foe_focus.active)
+                locked = guided_focus.lock
+                if (locked and locked.kind in ("boss", "finalBoss") and boss_route.seen
+                        and observation.state == "playing" and (not sample or sample.kills > locked.kills)
+                        and not boss_route.visible(observation.boss_active, observation.priority_name)
+                        and boss_route.centre_defeat(observation.lines)):
+                    # The HUD can disappear on a kill. Never wait forever
+                    # for a missing counter or unlock on a chat line alone.
+                    boss_events += boss_route.confirm_schedule(boss_route.target_number)
+                    guided_focus.release()
+                    log("foe_focus", event="slain", target=locked.kind, serial=locked.serial,
+                        source="banner", timer=observation.timer)
                 if observation.state == "victory" and boss_route.next_index == 4:
                     # The result overlay can replace the last death banner.
                     boss_events += boss_route.confirm_schedule(5)
@@ -417,7 +444,7 @@ def main() -> None:
                     time.sleep(0.2)
                     continue
                 state_frame = None
-                rerolls.observe_state(observation.state, now)
+                rerolls.observe_state("treasure" if observation.swap else observation.state, now)
                 if observation.state != last_state:
                     log("state", state=observation.state, timer=observation.timer, health=observation.health)
                     state_frame = f"state-{int(now-start):04d}-{observation.state}.png"
@@ -461,6 +488,30 @@ def main() -> None:
                     keyboard.release_all()
                     time.sleep(0.2)
                     continue
+                if observation.state == "amulet_swap":
+                    keyboard.release_all()
+                    swap = observation.swap
+                    # Act only on the matching prompt immediately following
+                    # our treasure click. Never send a generic Enter key.
+                    if swap and pending_treasure and now - last_click <= 12:
+                        button = swap.button(pending_treasure, observation.lines)
+                        if button:
+                            sent = click_client(hwnd, round(image.width * button.x),
+                                                round(image.height * button.y))
+                            accept = button == swap.confirm
+                            log("amulet_swap", worn=swap.worn.name, new=swap.new.name,
+                                accept=accept, click_sent=sent, game_seconds=last_game_seconds)
+                            if sent:
+                                if not accept:
+                                    declined_items.add(pending_treasure.name.casefold())
+                                known_items.difference_update(("amulet of the ancients", "the eye of hakkar"))
+                                kept = preferred_jewelry(swap.new if accept else swap.worn)
+                                if kept:
+                                    known_items.add(kept)
+                                pending_treasure = None
+                                last_click = time.monotonic()
+                    time.sleep(.2)
+                    continue
                 if observation.state in ("level_up", "treasure"):
                     keyboard.release_all()
                     movement.walked_forward = False
@@ -475,16 +526,22 @@ def main() -> None:
                         time.sleep(0.25)
                         continue
                     if observation.state == "level_up":
+                        pending_treasure = None
+                        declined_items.clear()
                         known_spells.update(canonical_spell(card.name) for card in observation.cards
                                             if card.name != "UNKNOWN" and not card.is_new)
                     if now - last_click > 0.8:
+                        options = tuple(c for c in observation.cards if c.name.casefold() not in declined_items)
+                        if not options:
+                            time.sleep(.25)
+                            continue
                         card = (choose_card(observation.cards, last_health, known_spells,
                                             observation.lines, game_seconds=last_game_seconds,
                                             needs_totems=guide.needs_totems(
                                                 last_game_seconds, ZONE_BOSSES[boss_route.zone][-1][0]*60
                                                 if boss_route.zone else 16*60))
                                 if observation.state == "level_up" else
-                                choose_treasure(observation.cards, observation.lines, known_items))
+                                choose_treasure(options, observation.lines, known_items))
                         button = rerolls.choose_button(observation.state, observation.cards,
                                                        card, observation.lines, known_items)
                         if button is not None:
@@ -520,8 +577,10 @@ def main() -> None:
                         if sent:
                             if observation.state == "level_up" and card.name != "UNKNOWN":
                                 known_spells.add(canonical_spell(card.name))
-                            elif item is not None:
-                                known_items.add(item)
+                            elif observation.state == "treasure":
+                                pending_treasure = card
+                                if item is not None:
+                                    known_items.add(item)
                             last_click = time.monotonic()
                     time.sleep(0.25)
                     continue
@@ -566,15 +625,18 @@ def main() -> None:
                         health=last_health, zone=boss_route.zone, game_seconds=last_game_seconds)
                 escape = incoming or flight.active(now)
                 cache = None
-                if sample and heading and not escape:
+                if sample and heading and not escape and not boss_route.due:
                     cache = guide.chest(sample, heading, now, cache_budget, last_health, navigation)
                 boss_visible = boss_route.visible(observation.boss_active, observation.priority_name)
-                if sample or (guide.last and guide.last.kind):
-                    focus_enemy = bool(guide.last.kind)
+                if sample or guided_focus.lock:
+                    focus_enemy = bool(guided_focus.lock)
                     searching = focus_enemy and (not sample or sample.target is None)
-                    # The schedule is a fallback for OCR-only play. A due
-                    # timer is never proof a different boss is alive.
-                    boss_due = False
+                    # A timer alone is enough to suspend loot. Keep moving
+                    # by the totems while waiting for the actual spawn.
+                    boss_due = boss_route.due and not focus_enemy and (
+                        boss_visible or boss_route.seen or not near_totems)
+                    if boss_due and boss_visible:
+                        focus_enemy = True
                 else:
                     previous_foe = foe_focus.name
                     focus_event = foe_focus.update(
@@ -639,6 +701,8 @@ def main() -> None:
                     displacement, movement.walked_forward, safe_ground=safe_ground,
                     recovering=movement.obstacle_phase in (3, 5))
                 preview_stall = safe_ground and blocked_step is not None and not movement.walked_forward
+                short_exit = bool(safe_ground and sample and heading and previous and sample.tick != previous.tick
+                                  and guide.short_exit(sample, heading, now, navigation, orange, pinned=preview_stall))
                 if preview_stall:
                     record_turn_stall(observation.timer)
                 elif safe_ground and blocked_step is not None:
@@ -703,7 +767,7 @@ def main() -> None:
                                                 orange=orange,
                                                 health=last_health,
                                                 obstacle_stall=obstacle_stall,
-                                                preview_stall=preview_stall,
+                                                preview_stall=preview_stall, short_exit=short_exit,
                                                 repeated_stall=repeated_stall,
                                                 near_totems=near_totems,
                                                 water_stall=water_stall,
@@ -750,7 +814,7 @@ def main() -> None:
                 if movement_result == "boss_search":
                     if searching:
                         log("foe_search", timer=observation.timer,
-                            target=guide.last.kind if guide.last else foe_focus.name)
+                            target=guided_focus.lock.kind if guided_focus.lock else foe_focus.name)
                     else:
                         log("boss_search", timer=observation.timer, boss=boss_route.target,
                             number=boss_route.target_number, seen=boss_route.seen)
@@ -770,7 +834,7 @@ def main() -> None:
                         right=round(water.right, 2), underfoot=round(water.underfoot, 2))
                 if movement_result.startswith("orange_"):
                     log("orange_avoidance", action=movement_result, timer=observation.timer,
-                        zone=boss_route.zone, boss=boss_route.target if boss_route.due else None,
+                        zone=boss_route.zone, boss=boss_route.target if boss_route.seen else None,
                         ring=orange.ring,
                         ahead_red=round(orange.ahead_red, 2),
                         left=round(orange.left, 2), near_left=round(orange.near_left, 2),

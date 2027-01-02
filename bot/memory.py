@@ -13,6 +13,7 @@ import zlib
 
 import numpy as np
 
+from bot.bosses import ZONE_BOSSES
 from bot.game_clock import GameClock
 from bot.minimap import map_translation
 from bot.obstacles import BlockedApproach, NavigationMemory
@@ -29,6 +30,9 @@ _MAX_MARKS = 64
 _DEFAULT_USER_GOALS = {
     "zones": "alle 13",
     "targeting": "Versla één elite of baas tegelijk. Kies pas na een bevestigde kill het volgende doel.",
+    "boss_order": ("Volg in elke zone de vier getimede bazen één voor één en daarna de eindbaas. "
+                   "Maak het huidige gevecht af en onderbreek het zoeken naar kisten zodra een baas komt. "
+                   "Behoud hetzelfde doel bij uitwijken of wegvallen van de positie."),
     "combat_distance": ("Houd bij aanvallen afstand van de elite of baas. "
                         "Blijf bewegen en ontwijk rode en oranje aanvallen."),
     "totems_per_run": 100,
@@ -42,6 +46,8 @@ _DEFAULT_USER_GOALS = {
                      "terugdraait naar de achtervolgers. Houd bij nieuwe treffers langer afstand."),
     "escape_routes": ("Kies in alle zones een vrije doorgang langs groepen en obstakels. "
                       "Blijf bewegen, controleer beide flanken en voorkom rondjes bij muren en bomen."),
+    "turn_recovery": ("Controleer na herhaald draaien op dezelfde plek of een korte stap veilig is. "
+                      "Houd afstand van de tegenstander en controleer daarna meteen de nieuwe positie."),
     "health_loss": "Neem bij snel gezondheidsverlies eerder afstand, ook bij gewone vijanden.",
     "spell_priority": ("Kies altijd eerst Healing Wave en daarna Magma Totem, ook bij upgrades en "
                        "volle gezondheid. Kies bij meerdere Healing Wave-kaarten de kortste cooldown."),
@@ -182,6 +188,7 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     elapsed = 0.0
     lowest_health = 1.0
     bosses_defeated: list[str] = []
+    ordered_bosses = 0
     cause: dict[str, str] | None = None
     errors: list[str] = []
     totems = None
@@ -195,6 +202,7 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
     first_upgrade = None
     confirmed_kills = 0
     jump_attempts = 0
+    short_exits = 0
     opened_caches: set[tuple[int, int, int]] = set()
     with log_path.open(encoding="utf-8") as source:
         for line in source:
@@ -246,6 +254,8 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
                     fight_totem_distances.append(distance)
             if kind == "obstacle_recovery" and record.get("action") == "obstacle_jump":
                 jump_attempts += 1
+            if kind == "obstacle_recovery" and record.get("action") == "obstacle_exit":
+                short_exits += 1
             if kind == "totems" and type(record.get("estimated")) is int:
                 totems = {key: record.get(key) for key in ("estimated", "goal", "spacing_goal_m")}
                 if isinstance(record.get("last_gap_m"), (int, float)):
@@ -259,6 +269,10 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
             if kind == "boss_route" and record.get("event") in ("defeated", "defeated_again"):
                 if isinstance(record.get("boss"), str):
                     bosses_defeated.append(record["boss"])
+                    schedule = ZONE_BOSSES.get(zone, ())
+                    if (record["event"] == "defeated" and ordered_bosses < len(schedule)
+                            and schedule[ordered_bosses][1] == record["boss"]):
+                        ordered_bosses += 1
             if kind == "end":
                 outcome = record.get("outcome")
                 try:
@@ -332,11 +346,12 @@ def diagnose_run(log_path: Path, cause_override: tuple[str, str] | None = None) 
                             "first_upgrade_click_s": first_upgrade, "highest_rank_shown": seen_ranks},
             "game_seconds": game_seconds, "elapsed_seconds": round(elapsed, 1),
             "boundary_warnings": boundary_warnings, "obstacle_stalls": obstacle_stalls,
-            "obstacle_jump_attempts": jump_attempts,
+            "obstacle_jump_attempts": jump_attempts, "short_exit_attempts": short_exits,
             "cache_opened": cache_opened, "cache_stuck": counts.get("cache_stuck", 0),
             "cache_detours": counts.get("cache_detour", 0),
             "bank_retraces": counts.get("bank_retrace", 0),
-            "bosses_defeated": bosses_defeated, "max_gold": max_gold,
+            "bosses_defeated": bosses_defeated, "bosses_confirmed_in_order": ordered_bosses,
+            "max_gold": max_gold,
             "last_cache_cost": cache_cost, "lowest_observed_health": round(lowest_health, 3),
             "defeat_cause": cause, "errors": errors[:3], "issues": issues}
 

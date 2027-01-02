@@ -40,9 +40,22 @@ class BotMemoryTests(unittest.TestCase):
         self.assertEqual((goals["totems_per_run"], goals["totem_spacing_meters"]), (100, 5))
         for key in ("targeting", "combat_distance", "caches", "zone_boundaries",
                     "totem_positioning", "health_loss", "group_attacks", "spell_priority", "totem_targets",
-                    "totem_area", "totem_upgrades", "escape_routes", "early_escape", "magma_priority"):
+                    "totem_area", "totem_upgrades", "escape_routes", "early_escape", "magma_priority",
+                    "boss_order", "turn_recovery"):
             self.assertTrue(goals[key])
         self.assertEqual(len(saved["runs"]), 1)
+
+    def test_only_confirmed_boss_kills_in_zone_order_count_toward_the_final(self):
+        events = [dict(kind="boss_route", zone="Feralas", event=event, boss=boss)
+                  for event, boss in (("engaged", "Zevrim Thornhoof"), ("defeated", "Zevrim Thornhoof"),
+                                      ("defeated_again", "Zevrim Thornhoof"), ("defeated", "King Gordok"),
+                                      ("defeated", "Alzzin the Wildshaper"), ("due", "Tendris Warpwood"))]
+        events.append({"kind": "obstacle_recovery", "action": "obstacle_exit"})
+        path = self.root / "events.jsonl"
+        path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        report = diagnose_run(path)
+        self.assertEqual(report["bosses_confirmed_in_order"], 2)
+        self.assertEqual(report["short_exit_attempts"], 1)
 
     def test_totem_upgrade_clicks_and_ranks_seen_are_different_measures(self):
         card = {"number": 2, "name": "Searing Totem", "is_new": False, "rank_before": 1}

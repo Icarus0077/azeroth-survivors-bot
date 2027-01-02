@@ -2,10 +2,50 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable
 
-from bot.bosses import _defeat_notice, _name_matches
+from bot.bosses import BossRoute, _defeat_notice, _name_matches
+from bot.zoneguide import Reading
+
+
+@dataclass
+class GuidedFocus:
+    """Keep the same ZoneGuide life through menus, dodges and missing positions."""
+    lock: Reading | None = None
+    released_serial: int | None = None
+
+    def release(self) -> None:
+        if self.lock:
+            self.released_serial = self.lock.serial
+            self.lock = None
+
+    def observe(self, sample: Reading, route: BossRoute) -> Reading:
+        previous = self.lock
+        if previous:
+            boss = previous.kind in ("boss", "finalBoss")
+            # An unrelated elite kill or a restarted serial cannot advance
+            # the boss route. Only the consecutive dead schedule rows do.
+            slain = (route.next_index > previous.bosses if boss
+                     else sample.kills > previous.kills)
+            if not slain:
+                if (sample.serial, sample.kind) == (previous.serial, previous.kind):
+                    return sample
+                # Never steer toward a substitute or reuse an old position.
+                return replace(sample, kind=previous.kind, serial=previous.serial, target=None)
+            self.release()
+
+        # A due timer can precede the first packet of an existing elite
+        # fight. ZoneGuide cannot release that enemy until it is dead.
+        # Only an actual boss engagement takes precedence over that packet.
+        if ((sample.kind and sample.serial == self.released_serial)
+                or (sample.kind in ("elite", "guardian") and route.seen)
+                or (sample.kind == "finalBoss" and route.next_index != 4)
+                or (sample.kind == "boss" and route.next_index >= 4)):
+            return replace(sample, kind=None, target=None)
+        if sample.kind:
+            self.lock = replace(sample, bosses=route.next_index)
+        return sample
 
 
 @dataclass

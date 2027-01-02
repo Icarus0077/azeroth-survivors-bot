@@ -78,7 +78,7 @@ class NavigationMemory:
         return True
 
     def avoid(self, heading: tuple[float, float] | None, now: float, *,
-              nearby_edges_only: bool = False) -> Avoidance | None:
+              nearby_edges_only: bool = False, short_step: bool = False) -> Avoidance | None:
         """Turn away before walking into a recently found edge or solid hill."""
         if heading is None or self.missed_translations:
             return None
@@ -105,7 +105,7 @@ class NavigationMemory:
                 away = -item.forward[0], -item.forward[1]
                 weight_distance = max(0.0, inland) + lateral * .12
             else:
-                if distance >= item.radius:
+                if distance >= item.radius or (short_step and distance > 7):
                     continue
                 if distance > 4:
                     away = dx / distance, dy / distance

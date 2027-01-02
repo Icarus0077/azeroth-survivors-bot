@@ -16,7 +16,7 @@ from bot.buildings import BuildingEstimate
 from bot.hazards import OrangeHazard
 from bot.movement import Movement
 from bot.terrain import WaterEstimate
-from bot.vision import Card, Observation, TextLine, movement_in_chat, survived_timer
+from bot.vision import Card, Observation, TextLine, amulet_swap, movement_in_chat, survived_timer
 from bot.zoneguide import Reading
 
 
@@ -188,6 +188,92 @@ class SoloRunTests(unittest.TestCase):
         for zone in ZONE_BOSSES:
             with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
                 self.replay(Path(root), zone)
+
+    def test_overlapping_bars_and_lost_coordinates_cannot_skip_a_boss(self):
+        for zone, schedule in ZONE_BOSSES.items():
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                minute, first = schedule[0]
+                base = Reading(zone, "elite", 1, 0, 0, (14, 0), (6, 0), (0, 0), 25,
+                               8, None, None, 4, None, 10)
+                playing = Observation("playing", (), (), 1., f"{minute:02d}:02", True, first,
+                                      gold=200, cache_cost=20)
+                boss = replace(base, kind="boss", serial=2, kills=1)
+                # The elite still lives when the first boss appears. Later,
+                # another bar, an unrelated kill and the final boss appear
+                # before the dead schedule row for the first boss.
+                other = replace(boss, kind="finalBoss", serial=3, kills=2)
+                second = replace(boss, serial=4, kills=2, bosses=1)
+                samples = [base, base, boss, None, replace(boss, target=None),
+                           other, second, replace(second, kind=None, target=None, bosses=2, kills=3)]
+                frames = [replace(s, tick=i+1, position=(i, 0)) if s else None
+                          for i, s in enumerate(samples)] + [None]
+                wrong = replace(playing, priority_name=schedule[1][1],
+                                lines=(TextLine(f"{first} is defeated!", .1, .84, 1.),))
+                obs = [playing, playing, playing, wrong, wrong, wrong, wrong, playing,
+                       replace(playing, state="defeat", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs)
+                events = [json.loads(row) for row in path.with_name("events.jsonl").read_text().splitlines()]
+                focus = [(e["event"], e["serial"]) for e in events if e["kind"] == "foe_focus"]
+                self.assertEqual(focus, [("engaged", 1), ("slain", 1), ("engaged", 2),
+                                         ("slain", 2), ("engaged", 4), ("slain", 4)])
+                sequence = [(e["event"], e.get("boss", e.get("serial"))) for e in events
+                            if e["kind"] in ("foe_focus", "boss_route")
+                            and e["event"] in ("engaged", "slain", "defeated")]
+                self.assertLess(sequence.index(("slain", 1)), sequence.index(("engaged", first)))
+                self.assertLess(sequence.index(("defeated", first)), sequence.index(("engaged", 4)))
+                self.assertFalse(any(e.get("serial") == 3 for e in events if e["kind"] == "steering"))
+                self.assertGreaterEqual(sum(e["kind"] == "foe_search" for e in events), 3)
+                self.assertEqual(json.loads(path.read_text())["bosses_defeated"], [first, schedule[1][1]])
+
+    def test_late_elite_lock_and_counter_restart_during_the_same_boss(self):
+        for zone, schedule in ZONE_BOSSES.items():
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                minute, first = schedule[0]
+                playing = Observation("playing", (), (), 1., f"{minute:02d}:01", True, first,
+                                      gold=200, cache_cost=20)
+                base = Reading(zone, None, 4, 4, 0, None, (6, 0), (0, 0), 25,
+                               8, None, None, 4, None, 10)
+                # The timer is due one frame before we receive the active
+                # elite. ZoneGuide cannot aim at the boss until it dies.
+                elite = replace(base, kind="elite", serial=5, target=(14, 0))
+                boss = replace(elite, kind="boss", serial=6, kills=5)
+                reset = replace(boss, serial=1, kills=0, totems=2, target=(0, 16))
+                # Another reset with a newly cleared schedule row must
+                # instead create a fresh lock for the next boss.
+                active = replace(reset, serial=2, kills=1, bosses=1)
+                third = replace(reset, bosses=2)
+                killed = replace(third, kind=None, target=None, kills=1, bosses=3)
+                frames = [replace(s, tick=i+1, position=(i, 0))
+                          for i, s in enumerate((base, base, elite, boss, reset, reset, active, third, killed))] + [None]
+                obs = [replace(playing, gold=0)] + [playing] * 7 + [
+                    replace(playing, gold=0), replace(playing, state="defeat", health=None)]
+                path, _ = self.run_frames(Path(root), frames, obs)
+                events = [json.loads(row) for row in path.with_name("events.jsonl").read_text().splitlines()]
+                self.assertEqual([(e["event"], e["serial"]) for e in events if e["kind"] == "foe_focus"],
+                                 [(event, serial) for serial in range(5, 9) for event in ("engaged", "slain")])
+                self.assertFalse(any(e["kind"] in ("foe_search", "cache_seek") for e in events))
+                self.assertEqual(json.loads(path.read_text())["bosses_defeated"], [b for _, b in schedule[:3]])
+
+    def test_missing_guide_releases_only_on_matching_live_boss_notice(self):
+        for zone, schedule in ZONE_BOSSES.items():
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as root:
+                minute, first = schedule[0]
+                boss = Reading(zone, "boss", 7, 6, 0, (14, 0), (6, 0), (0, 0), 50,
+                               8, None, None, 4, None, 11)
+                playing = Observation("playing", (), (), 1., f"{minute:02d}:30", False)
+                notice = TextLine(f"{first} is defeated!", .5, .34, 1)
+                wrong = TextLine(f"{schedule[1][1]} is defeated!", .5, .34, 1)
+                obs = [playing, replace(playing, lines=(replace(notice, x=.1, y=.86),)),
+                       replace(playing, lines=(wrong,)), replace(playing, lines=(notice,)),
+                       playing, playing, replace(playing, state="defeat", health=None)]
+                # The dead boss's old serial may linger for several frames.
+                frames = [boss, None, None, None, replace(boss, tick=25), replace(boss, tick=30), None]
+                path, _ = self.run_frames(Path(root), frames, obs)
+                events = [json.loads(row) for row in path.with_name("events.jsonl").read_text().splitlines()]
+                self.assertEqual([e["event"] for e in events if e["kind"] == "foe_focus"],
+                                 ["engaged", "slain"])
+                self.assertEqual(sum(e["kind"] == "foe_search" for e in events), 2)
+                self.assertEqual(json.loads(path.read_text())["bosses_defeated"], [first])
 
     def test_strict_healing_then_magma_on_level_up_in_every_zone(self):
         playing = Observation("playing", (), (), 1., "05:07", False)
@@ -489,6 +575,49 @@ class SoloRunTests(unittest.TestCase):
             self.assertEqual([e["cost_before"] for e in events if e["kind"] == "cache_opened"], [86, 116])
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["cache_opened"], 2)
 
+    def test_confirm_only_the_matching_amulet_once_and_keep_an_equipped_favourite(self):
+        cards = (Card(1, "Band of Accuria", "UNCOMMON", False, .28, .54),
+                 Card(2, "Another Ring", "COMMON", False, .50, .54),
+                 Card(3, "Amulet of the", "UNCOMMON", False, .72, .54))
+        treasure = Observation("treasure", (TextLine("Battleground Cache", .5, .28, 1),
+                                            TextLine("-12% cooldowns", .72, .62, 1)),
+                               cards, None, None, False)
+        victory = replace(treasure, state="victory", cards=(), lines=())
+        for worn, offered, expect in (("Animated Chain", "Amulet of the Darkmoon", True),
+                                      ("Amulet of the Ancients", "Amulet of the Darkmoon", False),
+                                      ("Animated Chain", "The Eye of Hakkar", None)):
+            lines = tuple(TextLine(text, x, y, 1.) for text, x, y in (
+                ("AMULET", .5, .32), ("WORN NOW", .38, .47), ("NEW", .62, .47),
+                (worn, .38, .56), ("+25% max health", .38, .63),
+                (offered, .62, .56), ("-12% cooldowns", .62, .61),
+                ("Cancel", .42, .736), ("Confirm", .55, .736)))
+            self.assertIsNone(amulet_swap(lines[:-1]))
+            swap = amulet_swap(lines)
+            self.assertIsNotNone(swap)
+            prompt = replace(treasure, state="amulet_swap", lines=lines, cards=(), swap=swap)
+            clock = [100.]
+
+            def screens():
+                yield prompt  # never accept a dialog opened by the player
+                yield treasure
+                clock[0] += 1
+                yield prompt
+                clock[0] += 1
+                yield prompt
+                if expect is False:
+                    yield treasure
+                yield victory
+
+            with self.subTest(worn=worn, offered=offered), tempfile.TemporaryDirectory() as root, \
+                    patch.object(run.time, "monotonic", lambda: clock[0]), \
+                    patch.object(run, "click_client", return_value=True) as click:
+                path, taps = self.run_frames(Path(root), [None]*6, screens(),
+                                             picture=Mock(width=1000, height=800))
+                self.assertNotIn(run.VK["ENTER"], taps)
+                expected = [720] if expect is None else [720, 550] if expect else [720, 420, 280]
+                self.assertEqual([c.args[1] for c in click.call_args_list], expected)
+                self.assertEqual(json.loads(path.read_text())["cache_opened"], 1)
+
     def replay(self, root, zone):
         base = Reading(zone, None, 0, 0, 0, None, (10, 0), (0, 0), 0,
                        None, None, None, 4, None, 0)
@@ -518,6 +647,7 @@ class SoloRunTests(unittest.TestCase):
         report = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(report["zone"], zone)
         self.assertEqual(report["bosses_defeated"], [boss for _, boss in ZONE_BOSSES[zone]])
+        self.assertEqual(report["bosses_confirmed_in_order"], 5)
         self.assertEqual(report["confirmed_focus_kills"], 6)
         self.assertEqual(report["cache_opened"], 1)
         self.assertEqual(report["totems"]["estimated"], 100)
@@ -529,6 +659,9 @@ class SoloRunTests(unittest.TestCase):
         self.assertIn("foe_search", [e["kind"] for e in events])
         self.assertEqual([e["serial"] for e in events if e["kind"] == "foe_focus"
                           and e["event"] == "engaged"], [1, 2, 3, 4, 5, 6])
+        self.assertEqual([(e["event"], e["boss"]) for e in events if e["kind"] == "boss_route"
+                          and e["event"] in ("engaged", "defeated")],
+                         [(kind, name) for _, name in ZONE_BOSSES[zone] for kind in ("engaged", "defeated")])
 
     def run_frames(self, root, frames, observations, health=None, *, picture=None, hazards=None,
                    buildings=None, banners=None):

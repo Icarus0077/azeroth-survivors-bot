@@ -70,6 +70,29 @@ class BossRouteTests(unittest.TestCase):
         self.assertEqual(route.target, "Kovork")
         self.assertTrue(route.due)
 
+    def test_old_notice_does_not_unlock_during_an_engagement_or_bar_loss(self):
+        for zone, schedule in ZONE_BOSSES.items():
+            minute, boss = schedule[0]
+            old = (line(f"{boss} is defeated!", .14, .86),)
+            route = BossRoute(zone=zone)
+            with self.subTest(zone=zone):
+                for step, visible in enumerate((True, True, False, False)):
+                    route.update(lines=old, seconds=minute*60+step,
+                                 bar_visible=visible, bar_name=boss if visible else None)
+                    self.assertEqual(route.target, boss)
+                route.update(lines=(), seconds=minute*60+5, bar_visible=False, bar_name=None)
+                route.update(lines=old, seconds=minute*60+6, bar_visible=False, bar_name=None)
+                self.assertEqual(route.current, schedule[1][1])
+
+    def test_visible_boss_waits_while_the_elite_is_still_being_fought(self):
+        route = BossRoute(zone="Feralas", next_index=1)
+        name = route.current
+        due = route.update(lines=(), seconds=422, bar_visible=True, bar_name=name, busy=True)
+        self.assertEqual([e.kind for e in due], ["due"])
+        self.assertFalse(route.seen)
+        events = route.update(lines=(), seconds=423, bar_visible=True, bar_name=name)
+        self.assertEqual([e.kind for e in events], ["engaged"])
+
     def test_centre_defeat_is_processed_before_another_boss_nameplate(self):
         route = BossRoute(zone="Arathi Basin")
         route.update(lines=(line("Kovork is defeated!"),), seconds=255,
